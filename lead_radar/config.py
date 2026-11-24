@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     llm_model: str = "anthropic/claude-haiku-5.5"  # для provider=anthropic: claude-haiku-5-5
     llm_effort: str = "low"
     llm_fallbacks: bool = True  # только для provider=anthropic
+    # модель для черновиков откликов (вызывается по кнопке, поэтому можно сильнее и дороже)
+    reply_model: str = "anthropic/claude-opus-5.5"  # для provider=anthropic: claude-opus-5-5
     llm_daily_limit: int = 1500  # не больше стольких вызовов классификатора в сутки
 
     # --- отбор ---

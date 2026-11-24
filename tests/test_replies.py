@@ -1,0 +1,59 @@
+import pytest
+
+import lead_radar.replies as replies
+from lead_radar.config import Settings
+from lead_radar.db import Lead
+from lead_radar.portfolio import pick_cases
+
+GOOD = ("Здравствуйте! Сделаем Telegram-бота для записи в барбершоп: клиент выбирает мастера и время, "
+        "оплачивает онлайн, а вы видите записи в таблице. Начнём со схемы диалога и списка услуг, потом "
+        "подключим оплату и уведомления мастерам, в конце передадим бота и доступы вам. "
+        "Подскажите, какой платёжный сервис вам удобнее — ЮKassa или CloudPayments?")
+
+
+def lead(text="Нужен телеграм-бот для записи клиентов в барбершоп с онлайн-оплатой, бюджет 40 000 ₽",
+         category="chatbot"):
+    return Lead(id=1, text=text, category=category, budget_min=40000, budget_max=40000, currency="RUB", deadline="")
+
+
+def test_good_draft_passes():
+    issues, score, _ = replies.check(GOOD, lead(), [])
+    assert issues == [] and score >= replies.MIN_SCORE
+
+
+def test_gate_catches_problems():
+    bad = ("Здравствуйте! У нас богатый опыт, мы уже делали 15 таких ботов. Сделаем быстро. "
+           "Когда начнём? Какой бюджет?")
+    issues = replies.check(bad, lead(), [])[0]
+    text = " ".join(issues)
+    assert "коротко" in text and "вопросов 2" in text and "богатый опыт" in text
+    assert "«15»" in text and "прошлый опыт" in text
+
+
+def test_case_numbers_allowed_only_with_case():
+    l = lead("Нужно автоматизировать учёт выработки на производстве в 1С, сканеры штрихкодов", "integration")
+    cases = pick_cases(l.category, l.text)
+    assert cases and cases[0].id == "qr-workshop"
+    text = ("Здравствуйте! Сделаем учёт выработки по сканеру прямо в 1С: рабочий сканирует код листа, мастер "
+            "подтверждает, данные сразу в базе. Похожую систему мы сделали для производства дверей — там мастер "
+            "экономит около 790 часов в год. Начнём с разбора ваших документов и маршрутов. "
+            "Какая у вас конфигурация 1С? https://anadept.tech/cases/qr-workshop/")
+    assert replies.check(text, l, cases)[0] == []
+    assert any("прошлый опыт" in i for i in replies.check(text.replace("790", "сотни"), l, [])[0])
+
+
+def test_no_case_for_unrelated_order():
+    assert pick_cases("app", "Нужна мобильная игра-раннер под iOS с монетизацией") == []
+
+
+async def test_draft_rewrites_once(monkeypatch):
+    calls = []
+
+    async def fake_complete(settings, http, model, system, user, **kw):
+        calls.append(user)
+        return "Здравствуйте! Сделаем. Когда? Сколько?" if len(calls) == 1 else GOOD
+
+    monkeypatch.setattr(replies, "complete", fake_complete)
+    d = await replies.draft_reply(Settings(), None, lead())
+    assert d.rewritten and d.ok and len(calls) == 2
+    assert "вопросов 2" in calls[1]  # замечания проверки переданы в переделку

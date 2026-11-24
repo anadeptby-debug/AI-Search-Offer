@@ -19,6 +19,7 @@ from ..db import (
     Lead,
     LLMCache,
     RawPost,
+    Reply,
     Source,
     create_schema,
     make_engine,
@@ -31,7 +32,10 @@ from ..pipeline.dedup import simhash
 from ..pipeline.prefilter import match as word_match
 from ..pipeline.process import _PREFILTER_TO_CATEGORY
 from ..pipeline.scoring import score as calc_score
+from ..collectors.base import http_client
+from ..portfolio import CASES
 from ..reasons import GROUPS, NOT_REJECTED, reason_label
+from ..replies import draft_reply
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.globals.update(
@@ -162,7 +166,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if lead.status == "new":
             lead.status = "seen"
             await session.commit()
-        return render(request, "lead.html", lead=lead, posts=posts)
+        reply = await session.scalar(select(Reply).where(Reply.lead_id == lead_id).order_by(Reply.id.desc()).limit(1))
+        case_titles = {c.id: (c.title, c.url) for c in CASES}
+        return render(request, "lead.html", lead=lead, posts=posts, reply=reply, case_titles=case_titles,
+                      error=request.query_params.get("error", ""))
+
+    @app.post("/leads/{lead_id}/reply", dependencies=[Depends(auth)])
+    async def make_reply(request: Request, lead_id: int, session=Depends(session_dep), csrf: str = Form("")):
+        csrf_ok(request, csrf)
+        lead = await session.get(Lead, lead_id)
+        if lead is None:
+            raise HTTPException(404)
+        try:
+            async with http_client() as http:
+                d = await draft_reply(settings, http, lead)
+        except Exception as exc:
+            from urllib.parse import quote
+            return RedirectResponse(f"/leads/{lead_id}?error={quote(str(exc)[:200])}#reply", status_code=303)
+        session.add(Reply(lead_id=lead_id, draft=d.text, final=d.text, score=d.score, issues=d.issues,
+                          findings=d.findings, cases=d.cases, model=settings.reply_model))
+        await session.commit()
+        return RedirectResponse(f"/leads/{lead_id}#reply", status_code=303)
+
+    @app.post("/replies/{reply_id}", dependencies=[Depends(auth)])
+    async def save_reply(request: Request, reply_id: int, session=Depends(session_dep), csrf: str = Form(""),
+                         final: str = Form(""), action: str = Form("save")):
+        csrf_ok(request, csrf)
+        reply = await session.get(Reply, reply_id)
+        if reply is None:
+            raise HTTPException(404)
+        reply.final = final
+        if action == "sent":
+            reply.sent_at = datetime.now(UTC)
+            lead = await session.get(Lead, reply.lead_id)
+            lead.status = "replied"
+        await session.commit()
+        return RedirectResponse(f"/leads/{reply.lead_id}#reply", status_code=303)
 
     @app.post("/leads/{lead_id}", dependencies=[Depends(auth)])
     async def lead_update(request: Request, lead_id: int, session=Depends(session_dep), csrf: str = Form(""),

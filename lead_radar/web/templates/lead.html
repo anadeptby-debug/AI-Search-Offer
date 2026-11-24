@@ -12,6 +12,32 @@
     <span>Регион: {{ lead.region }}</span>
   </div>
   <pre class="text">{{ lead.text }}</pre>
+  <h3 id="reply">Отклик</h3>
+  {% if error %}<p class="err">Не получилось подготовить черновик: {{ error }}</p>{% endif %}
+  {% if reply %}
+  <form method="post" action="/replies/{{ reply.id }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <textarea id="reply-text" name="final" style="min-height:200px">{{ reply.final }}</textarea>
+    <p class="meta">
+      <span>Читаемость: {{ reply.score }}/100</span>
+      {% if reply.cases %}{% for cid in reply.cases %}<span>Кейс: {% if case_titles[cid][1] %}<a href="{{ case_titles[cid][1] }}" target="_blank" rel="noopener">{{ case_titles[cid][0] }}</a>{% else %}{{ case_titles[cid][0] }}{% endif %}</span>{% endfor %}
+      {% else %}<span>Подходящего кейса нет: отклик опирается на план решения</span>{% endif %}
+      {% if reply.sent_at %}<span>Отправлен {{ reply.sent_at|ago }}</span>{% endif %}
+    </p>
+    {% if reply.issues %}<div class="err">Проверьте перед отправкой:<ul>{% for i in reply.issues %}<li>{{ i }}</li>{% endfor %}</ul></div>{% endif %}
+    {% if reply.findings %}<details><summary class="muted">Замечания Humanizer_RU ({{ reply.findings|length }})</summary><ul>{% for f in reply.findings %}<li class="muted">{{ f }}</li>{% endfor %}</ul></details>{% endif %}
+    <p class="actions" style="flex-wrap:wrap">
+      <button type="submit" name="action" value="save">Сохранить</button>
+      <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('reply-text').value).then(()=>{this.textContent='Скопировано'})">Скопировать</button>
+      {% if lead.url %}<a href="{{ lead.url }}" target="_blank" rel="noopener" style="align-self:center">Открыть заказ</a>{% endif %}
+      <button type="submit" name="action" value="sent">Отправил</button>
+    </p>
+  </form>
+  {% endif %}
+  <form method="post" action="/leads/{{ lead.id }}/reply" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='Готовлю черновик, до минуты…'">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="{{ '' if reply else 'primary' }}" type="submit">{{ 'Новый черновик' if reply else 'Подготовить отклик' }}</button>
+  </form>
   <h3>Публикации</h3>
   <table>
   <tr><th>Источник</th><th>Дата</th><th>Ссылка</th></tr>

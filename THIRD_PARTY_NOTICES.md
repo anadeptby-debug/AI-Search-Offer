@@ -19,7 +19,9 @@
 | AdamParadiseGr/tg-lead-parser-public | двухступенчатый отбор: слова, затем модель | `pipeline/` |
 | wibesite/telegram-job-aggregator | единый интерфейс сборщиков | `collectors/` |
 
-Для этапа откликов планируется подключить comol/Humanizer_RU и tsalkin/russian-humanizer (MIT).
+Зависимость: [comol/Humanizer_RU](https://github.com/comol/Humanizer_RU) (MIT, © 2026 comol) — линтер
+читаемости и инструкция редактора (`build_brief`) для черновиков откликов (`replies.py`). Ставится
+пакетом из git, код в репозиторий не копировался.
 
 ## tg-lead-radar
 

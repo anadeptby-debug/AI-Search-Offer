@@ -53,6 +53,7 @@ def keyboard(lead: Lead) -> dict:
         {"text": "👍 Подходит", "callback_data": f"r:{lead.id}:1"},
         {"text": "👎 Мимо", "callback_data": f"r:{lead.id}:-1"},
     ])
+    rows.append([{"text": "✍️ Черновик отклика", "callback_data": f"d:{lead.id}:1"}])
     rows.append([
         {"text": "В работу", "callback_data": f"s:{lead.id}:in_work"},
         {"text": "Мусор", "callback_data": f"s:{lead.id}:junk"},
@@ -121,6 +122,35 @@ class TelegramBot:
                     session.add(kv)
                     await session.commit()
 
+    async def _send_draft(self, lead_id: int) -> None:
+        from ..db import Reply
+        from ..replies import draft_reply
+
+        async with self.sessionmaker() as session:
+            lead = await session.get(Lead, lead_id)
+            if lead is None:
+                return
+            try:
+                d = await draft_reply(self.settings, self.client, lead)
+            except Exception as exc:
+                await self.send_text(f"Не получилось подготовить черновик: {exc}")
+                return
+            session.add(Reply(lead_id=lead_id, draft=d.text, final=d.text, score=d.score, issues=d.issues,
+                              findings=d.findings, cases=d.cases, model=self.settings.reply_model))
+            await session.commit()
+        notes = ""
+        if d.issues:
+            notes = "\n\n⚠️ Проверьте: " + "; ".join(d.issues)
+        link = ""
+        if self.settings.public_url:
+            link = f'\n\n<a href="{html.escape(self.settings.public_url.rstrip("/"))}/leads/{lead_id}#reply">Править в панели</a>'
+        await self._call(
+            "sendMessage", chat_id=self.settings.notify_chat_id, parse_mode="HTML",
+            link_preview_options={"is_disabled": True},
+            text=f"✍️ Черновик к заказу №{lead_id} (читаемость {d.score}/100):\n\n<code>{html.escape(d.text)}</code>"
+                 f"{html.escape(notes)}{link}",
+        )
+
     async def _handle_callback(self, cq: dict) -> None:
         # Принимаем нажатия только из своего чата
         chat_id = ((cq.get("message") or {}).get("chat") or {}).get("id")
@@ -128,6 +158,14 @@ class TelegramBot:
             await self._call("answerCallbackQuery", callback_query_id=cq["id"], text="Нет доступа")
             return
         kind, lead_id, value = (cq.get("data") or "::").split(":", 2)
+        if kind == "d" and lead_id.isdigit():
+            await self._call("answerCallbackQuery", callback_query_id=cq["id"], text="Готовлю черновик…")
+            # генерация занимает до минуты — не держим опрос кнопок
+            task = asyncio.create_task(self._send_draft(int(lead_id)))
+            self._tasks = getattr(self, "_tasks", set())
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+            return
         answer = "Готово"
         async with self.sessionmaker() as session:
             lead = await session.get(Lead, int(lead_id)) if lead_id.isdigit() else None
