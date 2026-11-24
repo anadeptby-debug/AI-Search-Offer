@@ -1,0 +1,213 @@
+"""Конвейер: пост → сырая запись → дубли → префильтр → модель → регион → заказ → уведомление."""
+
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ..collectors.base import Post
+from ..config import Settings
+from ..db import Lead, LLMCache, RawPost, Source
+from .budget import extract_budget
+from .classifier import Classifier, LLMRefused, Verdict
+from .dedup import is_near_duplicate, is_same_order, simhash, text_hash
+from .prefilter import passes
+from .scoring import freshness, score
+
+log = logging.getLogger(__name__)
+
+Notifier = Callable[[Lead, Source], Awaitable[None]]
+
+# Категории префильтра → категории модели (когда модель выключена)
+_PREFILTER_TO_CATEGORY = {"python": "other"}
+
+
+@dataclass
+class Stats:
+    collected: int = 0
+    new_leads: int = 0
+    duplicates: int = 0
+    rejected: int = 0
+    notified: int = 0
+    errors: list[str] = field(default_factory=list)
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt
+
+
+class Pipeline:
+    def __init__(self, settings: Settings, sessionmaker: async_sessionmaker,
+                 classifier: Classifier | None, notifier: Notifier | None = None):
+        self.settings = settings
+        self.sessionmaker = sessionmaker
+        self.classifier = classifier
+        self.notifier = notifier
+
+    async def _llm_calls_today(self, session: AsyncSession) -> int:
+        since = datetime.now(UTC) - timedelta(days=1)
+        return await session.scalar(select(func.count()).select_from(LLMCache).where(LLMCache.created_at >= since)) or 0
+
+    async def _verdict(self, session: AsyncSession, h: str, text: str, hint: str) -> Verdict | None:
+        cached = await session.get(LLMCache, h)
+        if cached is not None:
+            return Verdict.from_dict(cached.verdict)
+        if self.classifier is None:
+            return None
+        if await self._llm_calls_today(session) >= self.settings.llm_daily_limit:
+            log.warning("Дневной лимит вызовов модели исчерпан — пост оценён без модели")
+            return None
+        verdict = await self.classifier.classify(text, hint)
+        session.add(LLMCache(text_hash=h, model=self.classifier.model, verdict=verdict.to_dict()))
+        return verdict
+
+    async def _find_duplicate_lead(self, session: AsyncSession, h: str, sh: int,
+                                   text: str) -> tuple[Lead | None, bool]:
+        """(заказ, найден ли такой же текст без заказа)."""
+        since = datetime.now(UTC) - timedelta(days=self.settings.dedup_window_days)
+        rows = (await session.execute(
+            select(RawPost.lead_id, RawPost.outcome).where(RawPost.text_hash == h, RawPost.collected_at >= since)
+        )).all()
+        for lead_id, _ in rows:
+            if lead_id:
+                return await session.get(Lead, lead_id), False
+        seen_rejected = bool(rows)
+        recent = (await session.execute(
+            select(Lead).where(Lead.created_at >= since)
+        )).scalars().all()
+        for lead in recent:
+            if is_near_duplicate(lead.simhash, sh) or is_same_order(lead.text, text):
+                return lead, False
+        return None, seen_rejected
+
+    async def process(self, source_id: int, posts: list[Post]) -> Stats:
+        stats = Stats()
+        async with self.sessionmaker() as session:
+            source = await session.get(Source, source_id)
+            for post in posts:
+                stats.collected += 1
+                try:
+                    await self._process_one(session, source, post, stats)
+                    await session.commit()
+                except LLMRefused as exc:
+                    await session.rollback()
+                    stats.errors.append(f"{post.url}: модель отказалась ({exc})")
+                except Exception as exc:  # один битый пост не должен ронять весь источник
+                    await session.rollback()
+                    log.exception("Ошибка обработки %s", post.url)
+                    stats.errors.append(f"{post.url}: {exc}")
+        return stats
+
+    async def _process_one(self, session: AsyncSession, source: Source, post: Post, stats: Stats) -> None:
+        text = post.full_text
+        exists = await session.scalar(select(RawPost.id).where(
+            RawPost.source_id == source.id, RawPost.external_id == post.external_id))
+        if exists:
+            return
+        h = text_hash(text)
+        raw = RawPost(
+            source_id=source.id, external_id=post.external_id, url=post.url, title=post.title,
+            text=post.text, author=post.author, published_at=_aware(post.published_at), text_hash=h,
+        )
+        sh = simhash(text)
+        # Ищем дубли до добавления записи: иначе autoflush найдёт её саму
+        dup, seen_rejected = await self._find_duplicate_lead(session, h, sh, text)
+        session.add(raw)
+        if dup is not None:
+            raw.outcome, raw.lead_id = "duplicate", dup.id
+            stats.duplicates += 1
+            return
+        if seen_rejected:
+            raw.outcome = "duplicate_rejected"
+            stats.rejected += 1
+            return
+
+        chat = source.kind == "telegram" and bool((source.state or {}).get("megagroup"))
+        ok, match = passes(text, order_feed=source.order_feed, chat=chat)
+        if not ok:
+            raw.outcome = f"prefilter_{match.rejected or 'noneed'}"
+            stats.rejected += 1
+            return
+
+        hint = f"{source.kind} {source.title or source.address}".strip()
+        verdict = await self._verdict(session, h, text, hint)
+        if verdict is None:
+            verdict = self._heuristic_verdict(match, source.order_feed)
+
+        if not verdict.is_lead:
+            raw.outcome = f"llm_{verdict.reject_reason or 'rejected'}"
+            stats.rejected += 1
+            return
+        if verdict.region not in self.settings.regions():
+            raw.outcome = f"region_{verdict.region}"
+            stats.rejected += 1
+            return
+
+        extra = post.extra or {}
+        hinted = extract_budget(f"{extra.get('budget_raw', '')} {text}")
+        bmin = extra.get("budget_min") or verdict.budget_min or hinted.min
+        bmax = extra.get("budget_max") or verdict.budget_max or hinted.max or bmin
+        currency = extra.get("currency") or verdict.currency or hinted.currency or ("RUB" if bmin else "")
+        published = _aware(post.published_at)
+
+        lead = Lead(
+            title=post.title or text.split("\n", 1)[0][:200],
+            text=text,
+            summary=verdict.summary or verdict.task,
+            url=post.url,
+            intent=verdict.intent,
+            category=verdict.category,
+            budget_min=bmin or None,
+            budget_max=bmax or None,
+            currency=currency,
+            deadline=extra.get("deadline") or verdict.deadline,
+            region=verdict.region,
+            relevance=verdict.relevance,
+            commercial=verdict.commercial,
+            simhash=sh,
+            published_at=published,
+            first_source_id=source.id,
+        )
+        lead.score = score(
+            relevance=verdict.relevance, commercial=verdict.commercial, intent=verdict.intent,
+            published_at=published, budget=bmax or bmin, currency=currency, source_weight=source.weight,
+        )
+        session.add(lead)
+        await session.flush()
+        raw.outcome, raw.lead_id = "lead", lead.id
+        stats.new_leads += 1
+
+        if self._should_notify(lead) and self.notifier is not None:
+            try:
+                await self.notifier(lead, source)
+                lead.notified_at = datetime.now(UTC)
+                stats.notified += 1
+            except Exception as exc:
+                log.exception("Не удалось отправить уведомление")
+                stats.errors.append(f"уведомление: {exc}")
+
+    def _should_notify(self, lead: Lead) -> bool:
+        if lead.score < self.settings.notify_min_score:
+            return False
+        if lead.intent == "potential_need" and not self.settings.notify_potential_needs:
+            return False
+        return freshness(lead.published_at) > 0  # не старше трёх суток
+
+    @staticmethod
+    def _heuristic_verdict(match, order_feed: bool) -> Verdict:
+        """Модель выключена или лимит исчерпан: решаем по словам, строже и с осторожными оценками.
+        Ленты заказов без модели тоже проходят только по совпадению темы."""
+        if not match.matched:
+            return Verdict(intent="not_lead", reject_reason="no_tech_work", tech_work=False)
+        cat = _PREFILTER_TO_CATEGORY.get(match.categories[0], match.categories[0])
+        return Verdict(
+            task="", tech_work=True, employment="project",
+            intent="direct_order" if (order_feed or match.need) else "potential_need",
+            category=cat, region="unknown", relevance=60, commercial=50 if order_feed else 35,
+            summary="",  # без модели в карточке показываем заголовок
+        )

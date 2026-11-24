@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Заказ {{ lead.id }} · Lead Radar{% endblock %}
+{% block content %}
+<p><a href="/">К ленте</a></p>
+<div class="grid2">
+<div class="panel">
+  <h2 style="margin-top:0">{{ lead.summary or lead.title }}</h2>
+  <div class="meta" style="margin-bottom:12px">
+    <span class="chip {{ 'order' if lead.intent=='direct_order' else 'need' }}">{{ INTENTS.get(lead.intent, lead.intent) }}</span>
+    <span class="chip">{{ CATEGORIES.get(lead.category, lead.category) }}</span>
+    <span>Скор {{ lead.score }} (релевантность {{ lead.relevance }}, потенциал {{ lead.commercial }})</span>
+    <span>Регион: {{ lead.region }}</span>
+  </div>
+  <pre class="text">{{ lead.text }}</pre>
+  <h3>Публикации</h3>
+  <table>
+  <tr><th>Источник</th><th>Дата</th><th>Ссылка</th></tr>
+  {% for post, source in posts %}
+  <tr><td>{{ source.title or source.address }}</td><td>{{ (post.published_at or post.collected_at)|ago }}</td>
+  <td>{% if post.url %}<a href="{{ post.url }}" target="_blank" rel="noopener">Открыть оригинал</a>{% endif %}</td></tr>
+  {% endfor %}
+  </table>
+</div>
+<div>
+  <div class="panel">
+    <p><b>Бюджет:</b> {{ format_budget(lead) }}<br>
+    <b>Срок:</b> {{ lead.deadline or 'не указан' }}<br>
+    <b>Найден:</b> {{ lead.created_at|ago }}</p>
+    {% if lead.url %}<p><a href="{{ lead.url }}" target="_blank" rel="noopener">Открыть оригинал</a></p>{% endif %}
+    <form method="post" action="/leads/{{ lead.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="st">Статус</label><br>
+      <select id="st" name="status" style="width:100%;margin:6px 0 12px">
+      {% for k, v in STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if lead.status==k }}>{{ v }}</option>{% endfor %}
+      </select>
+      <label for="nt">Заметки</label>
+      <textarea id="nt" name="notes">{{ lead.notes }}</textarea>
+      <p><button class="primary" type="submit">Сохранить</button></p>
+    </form>
+    <form method="post" action="/leads/{{ lead.id }}" class="actions">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button name="rating" value="1">👍 Подходит</button>
+      <button name="rating" value="-1">👎 Мимо</button>
+    </form>
+  </div>
+</div>
+</div>
+{% endblock %}

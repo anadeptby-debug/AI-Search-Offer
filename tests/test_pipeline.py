@@ -1,0 +1,93 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import select
+
+from lead_radar.collectors.base import Post
+from lead_radar.config import Settings
+from lead_radar.db import Lead, RawPost, Source, create_schema, make_engine, make_sessionmaker
+from lead_radar.pipeline.classifier import Verdict
+from lead_radar.pipeline.process import Pipeline
+
+
+class FakeClassifier:
+    model = "fake"
+
+    def __init__(self):
+        self.calls = 0
+
+    async def classify(self, text, hint=""):
+        self.calls += 1
+        if "дизайн" in text.lower():
+            return Verdict(intent="not_lead", reject_reason="off_topic", tech_work=False, employment="project")
+        return Verdict(task="бот", tech_work=True, employment="project", intent="direct_order",
+                       category="chatbot", region="RU", relevance=90, commercial=80, summary="Бот для записи")
+
+
+@pytest.fixture
+async def env():
+    settings = Settings(database_url="sqlite+aiosqlite:///:memory:", notify_min_score=50)
+    engine = make_engine(settings.database_url)
+    await create_schema(engine)
+    sm = make_sessionmaker(engine)
+    async with sm() as s:
+        s.add_all([Source(id=1, kind="telegram", address="a", title="Канал А", order_feed=True),
+                   Source(id=2, kind="kwork", address="all", title="Kwork", order_feed=True)])
+        await s.commit()
+    sent = []
+
+    async def notifier(lead, source):
+        sent.append(lead.id)
+
+    clf = FakeClassifier()
+    yield Pipeline(settings, sm, clf, notifier), sm, clf, sent
+    await engine.dispose()
+
+
+def post(pid, text, hours=1):
+    return Post(external_id=pid, text=text, url=f"https://t.me/a/{pid}",
+                published_at=datetime.now(UTC) - timedelta(hours=hours))
+
+
+TEXT = "Нужен телеграм-бот для записи клиентов в барбершоп с оплатой онлайн, бюджет 40 000 ₽"
+
+
+async def test_lead_created_and_notified(env):
+    pipe, sm, clf, sent = env
+    st = await pipe.process(1, [post("1", TEXT)])
+    assert st.new_leads == 1 and len(sent) == 1
+    async with sm() as s:
+        lead = (await s.execute(select(Lead))).scalar_one()
+        assert lead.budget_min == 40000 and lead.currency == "RUB" and lead.score >= 50
+
+
+async def test_cross_source_duplicate_merged(env):
+    pipe, sm, clf, sent = env
+    await pipe.process(1, [post("1", TEXT)])
+    st = await pipe.process(2, [Post(external_id="k1", title="Новый проект", text=TEXT + " #kwork",
+                                     url="https://kwork.ru/projects/1")])
+    assert st.duplicates == 1 and clf.calls == 1 and len(sent) == 1
+    async with sm() as s:
+        assert len((await s.execute(select(Lead))).scalars().all()) == 1
+        assert len((await s.execute(select(RawPost).where(RawPost.lead_id.is_not(None)))).scalars().all()) == 2
+
+
+async def test_refetch_is_ignored(env):
+    pipe, *_ = env
+    await pipe.process(1, [post("1", TEXT)])
+    st = await pipe.process(1, [post("1", TEXT)])
+    assert st.new_leads == 0 and st.duplicates == 0
+
+
+async def test_llm_rejection_and_cache(env):
+    pipe, sm, clf, sent = env
+    text = "Нужен дизайн упаковки для чая и разработка сайта-визитки под него"
+    await pipe.process(1, [post("1", text)])
+    await pipe.process(2, [Post(external_id="x", text=text)])
+    assert clf.calls == 1 and sent == []
+
+
+async def test_old_posts_not_notified(env):
+    pipe, sm, clf, sent = env
+    st = await pipe.process(1, [post("1", TEXT, hours=100)])
+    assert st.new_leads == 1 and sent == []

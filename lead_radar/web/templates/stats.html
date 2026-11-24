@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Статистика · Lead Radar{% endblock %}
+{% block content %}
+<p class="muted">За 30 дней.</p>
+<div class="grid2">
+<div class="panel">
+<h3 style="margin-top:0">Заказов по дням: {{ total }}</h3>
+{% set mx = (by_day|map(attribute=1)|max) if by_day else 1 %}
+<table>{% for day, n in by_day %}<tr><td style="width:60px">{{ day }}</td><td><div class="bar" style="width:{{ (n / mx * 100)|round }}%"></div></td><td style="width:40px">{{ n }}</td></tr>{% endfor %}</table>
+<h3>Что происходит с собранными постами</h3>
+<table>{% for k, n in outcomes %}<tr><td>{{ k or '—' }}</td><td>{{ n }}</td></tr>{% endfor %}</table>
+</div>
+<div>
+<div class="panel" style="margin-bottom:16px">
+<h3 style="margin-top:0">Оценки</h3>
+<p>Оценено: {{ rated }}, из них 👍 {{ good }}{% if rated %} ({{ (good / rated * 100)|round|int }}%){% endif %}.</p>
+<h3>Статусы</h3>
+<table>{% for k, n in statuses.items() %}<tr><td>{{ STATUSES[k] }}</td><td>{{ n }}</td></tr>{% endfor %}</table>
+</div>
+<div class="panel">
+<h3 style="margin-top:0">Категории</h3>
+<table>{% for k, n in by_cat %}<tr><td>{{ CATEGORIES.get(k, k) }}</td><td>{{ n }}</td></tr>{% endfor %}</table>
+</div>
+</div>
+</div>
+{% endblock %}

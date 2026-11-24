@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel" style="max-width:360px;margin:60px auto">
+<form method="post" action="/login">
+<label for="pw">Пароль</label><br>
+<input id="pw" type="password" name="password" autofocus style="width:100%;margin:6px 0 12px">
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
+<button class="primary" type="submit">Войти</button>
+</form>
+</div>
+{% endblock %}

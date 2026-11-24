@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Заказы · Lead Radar{% endblock %}
+{% block content %}
+<form class="filters" method="get" action="/">
+<input type="search" name="q" value="{{ f.q }}" placeholder="Поиск по тексту" aria-label="Поиск">
+<select name="status" aria-label="Статус">
+<option value="active" {{ 'selected' if f.status=='active' }}>Активные</option>
+<option value="" {{ 'selected' if f.status=='' }}>Все статусы</option>
+{% for k, v in STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if f.status==k }}>{{ v }}</option>{% endfor %}
+</select>
+<select name="intent" aria-label="Тип">
+<option value="">Заказы и потребности</option>
+<option value="direct_order" {{ 'selected' if f.intent=='direct_order' }}>Только заказы</option>
+<option value="potential_need" {{ 'selected' if f.intent=='potential_need' }}>Только потребности</option>
+</select>
+<select name="category" aria-label="Категория">
+<option value="">Все категории</option>
+{% for k, v in CATEGORIES.items() %}<option value="{{ k }}" {{ 'selected' if f.category==k }}>{{ v }}</option>{% endfor %}
+</select>
+<select name="source" aria-label="Источник">
+<option value="">Все источники</option>
+{% for s in sources %}<option value="{{ s.id }}" {{ 'selected' if f.source==s.id|string }}>{{ s.title or s.address }}</option>{% endfor %}
+</select>
+<input type="number" name="min_score" value="{{ f.min_score }}" placeholder="Скор от" min="0" max="100" style="width:110px" aria-label="Минимальный скор">
+<button type="submit">Показать</button>
+</form>
+<p class="muted">Найдено: {{ total }}</p>
+<div class="panel">
+{% for lead in leads %}
+<div class="lead">
+  <div class="score">{{ lead.score }}<small>скор</small></div>
+  <div>
+    <a href="/leads/{{ lead.id }}"><b>{{ lead.summary or lead.title }}</b></a>
+    <div class="meta">
+      <span class="chip {{ 'order' if lead.intent=='direct_order' else 'need' }}">{{ INTENTS.get(lead.intent, lead.intent) }}</span>
+      <span class="chip">{{ CATEGORIES.get(lead.category, lead.category) }}</span>
+      <span>Бюджет: {{ format_budget(lead) }}</span>
+      {% if lead.deadline %}<span>Срок: {{ lead.deadline }}</span>{% endif %}
+      <span>{{ lead.first_source.title if lead.first_source else '' }}</span>
+      {% if counts.get(lead.id, 1) > 1 %}<span>Публикаций: {{ counts[lead.id] }}</span>{% endif %}
+      <span>{{ (lead.published_at or lead.created_at)|ago }}</span>
+      <span>{{ STATUSES.get(lead.status) }}</span>
+      {% if lead.rating == 1 %}<span>👍</span>{% elif lead.rating == -1 %}<span>👎</span>{% endif %}
+    </div>
+  </div>
+  <form class="actions" method="post" action="/leads/{{ lead.id }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="back" value="{{ request.url.path }}?{{ request.url.query }}">
+    <button name="rating" value="1" title="Подходит" aria-label="Подходит">👍</button>
+    <button name="rating" value="-1" title="Мимо" aria-label="Мимо">👎</button>
+    <button name="status" value="in_work">В работу</button>
+    <button name="status" value="junk">Мусор</button>
+  </form>
+</div>
+{% else %}
+<p class="muted">Пока ничего нет. Заказы появятся после первого прохода сборщиков: <code>lead-radar run</code>.</p>
+{% endfor %}
+</div>
+{% if pages > 1 %}
+<p>{% for p in range(1, pages + 1) %}{% if p == page %}<b>{{ p }}</b>{% else %}<a href="?{{ request.query_params|string|replace('page=' ~ page, '') }}&page={{ p }}">{{ p }}</a>{% endif %} {% endfor %}</p>
+{% endif %}
+{% endblock %}

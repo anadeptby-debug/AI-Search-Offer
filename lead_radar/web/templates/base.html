@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Lead Radar{% endblock %}</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--text:#16181d;--muted:#5d6470;--line:#e3e6eb;--accent:#2457d6;--good:#1d7a46;--warn:#9a6700;--bad:#b42318;--chip:#eef1f6}
+@media (prefers-color-scheme:dark){:root{--bg:#121418;--panel:#1b1e24;--text:#e8eaee;--muted:#9aa2ae;--line:#2b2f37;--accent:#7aa2ff;--good:#5cc98a;--warn:#e0b252;--bad:#ff8a80;--chip:#262a32}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header{background:var(--panel);border-bottom:1px solid var(--line)}
+header .wrap{display:flex;gap:8px 20px;align-items:center;min-height:52px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
+header b{font-size:16px}
+nav{display:flex;gap:16px;flex:1 1 auto;flex-wrap:wrap;min-width:0}
+nav a{color:var(--muted)}nav a.on{color:var(--text);font-weight:600}
+.wrap{max-width:1100px;margin:0 auto;padding:0 16px}
+main{padding:20px 0 48px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+input,select,textarea,button{max-width:100%;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+button{cursor:pointer}button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+textarea{width:100%;min-height:80px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lead{display:grid;grid-template-columns:56px 1fr auto;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.lead:last-child{border-bottom:0}
+.score{font-size:22px;font-weight:700;text-align:center}
+.score small{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+.meta{color:var(--muted);font-size:13px;display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+.chip{background:var(--chip);border-radius:6px;padding:1px 8px;font-size:12px}
+.chip.order{color:var(--good)}.chip.need{color:var(--warn)}
+.actions{display:flex;gap:6px;align-items:flex-start}
+.actions button{padding:4px 8px;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500}
+.err{color:var(--bad);font-size:12px}
+.muted{color:var(--muted)}
+pre.text{white-space:pre-wrap;font:inherit;margin:0}
+.grid2{display:grid;grid-template-columns:2fr 1fr;gap:16px}
+.bar{height:8px;background:var(--accent);border-radius:4px}
+@media (max-width:720px){header b{width:100%}nav{order:3;flex-basis:100%}.grid2{grid-template-columns:1fr}.lead{grid-template-columns:44px 1fr}.actions{grid-column:2}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<b>Lead Radar</b>
+{% if request.session.get('ok') %}
+<nav>
+<a href="/" class="{{ 'on' if request.url.path == '/' }}">Заказы</a>
+<a href="/sources" class="{{ 'on' if request.url.path.startswith('/sources') }}">Источники</a>
+<a href="/stats" class="{{ 'on' if request.url.path.startswith('/stats') }}">Статистика</a>
+</nav>
+<form method="post" action="/logout"><button type="submit">Выйти</button></form>
+{% endif %}
+</div></header>
+<main><div class="wrap">{% block content %}{% endblock %}</div></main>
+</body>
+</html>

@@ -1,0 +1,172 @@
+"""Сборка компонентов и планировщик: каждый вид источника опрашивается со своим интервалом."""
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+import anthropic
+import httpx
+from sqlalchemy import select
+
+from .collectors.base import Collector, http_client
+from .collectors.exchanges import FLCollector, FreelancehuntCollector, FreelanceRuCollector, KworkCollector
+from .collectors.telegram_web import TelegramWebCollector
+from .collectors.vk import VKCollector
+from .config import Settings
+from .db import SOURCE_ACTIVE, Source, create_schema, make_engine, make_sessionmaker
+from .notify.telegram_bot import TelegramBot
+from .pipeline.classifier import Classifier
+from .pipeline.process import Pipeline, Stats
+from .sources_seed import EXCHANGES, TELEGRAM_CHANNELS, VK_SEARCHES
+
+log = logging.getLogger(__name__)
+
+EXCHANGE_KINDS = {"fl", "kwork", "freelance_ru", "freelancehunt"}
+
+
+@dataclass
+class App:
+    settings: Settings
+    http: httpx.AsyncClient
+    sessionmaker: object
+    pipeline: Pipeline
+    bot: TelegramBot
+    collectors: dict[str, Collector]
+    telethon: object | None = None
+
+    async def close(self) -> None:
+        await self.http.aclose()
+        if self.telethon is not None:
+            await self.telethon.disconnect()
+
+
+async def build_app(settings: Settings, *, with_telethon: bool = True) -> App:
+    engine = make_engine(settings.database_url)
+    await create_schema(engine)
+    sm = make_sessionmaker(engine)
+    http = http_client()
+    bot = TelegramBot(settings, http, sm)
+
+    classifier = None
+    if settings.llm_enabled:
+        classifier = Classifier(anthropic.AsyncAnthropic(), settings.llm_model, settings.profile_text,
+                                settings.llm_effort, settings.llm_fallbacks)
+    pipeline = Pipeline(settings, sm, classifier, bot.notify if bot.enabled else None)
+
+    collectors: dict[str, Collector] = {
+        "fl": FLCollector(http),
+        "kwork": KworkCollector(http),
+        "freelance_ru": FreelanceRuCollector(http),
+        "freelancehunt": FreelancehuntCollector(http),
+        "vk": VKCollector(http, settings.vk_token),
+        "telegram": TelegramWebCollector(http),
+    }
+    telethon_client = None
+    if with_telethon and settings.tg_api_id and settings.tg_api_hash:
+        from .collectors.telegram_user import TelegramUserCollector, make_client
+
+        telethon_client = make_client(settings.tg_session_path, settings.tg_api_id, settings.tg_api_hash)
+        await telethon_client.connect()
+        if await telethon_client.is_user_authorized():
+            collectors["telegram"] = TelegramUserCollector(telethon_client)
+            log.info("Telegram читается через аккаунт (каналы и чаты)")
+        else:
+            log.warning("Сессия Telegram не авторизована — выполните `lead-radar login`. Пока читаем веб-превью.")
+    return App(settings, http, sm, pipeline, bot, collectors, telethon_client)
+
+
+async def seed_sources(sm) -> int:
+    added = 0
+    async with sm() as session:
+        existing = {(s.kind, s.address) for s in (await session.execute(select(Source))).scalars()}
+        for address, title, feed in TELEGRAM_CHANNELS:
+            if ("telegram", address) not in existing:
+                session.add(Source(kind="telegram", address=address, title=title, order_feed=feed))
+                added += 1
+        for kind, address, title, status, feed in EXCHANGES:
+            if (kind, address) not in existing:
+                session.add(Source(kind=kind, address=address, title=title, status=status, order_feed=feed))
+                added += 1
+        for q in VK_SEARCHES:
+            if ("vk", f"search:{q}") not in existing:
+                session.add(Source(kind="vk", address=f"search:{q}", title=f"VK поиск: {q}", status="paused"))
+                added += 1
+        await session.commit()
+    return added
+
+
+async def poll_source(app: App, source: Source) -> Stats:
+    collector = app.collectors.get(source.kind)
+    if collector is None:
+        return Stats(errors=[f"нет сборщика для {source.kind}"])
+    state = dict(source.state or {})
+    first_time = not state
+    try:
+        posts = await collector.fetch(source.address, state)
+        error = ""
+    except Exception as exc:
+        log.warning("Источник %s/%s: %s", source.kind, source.address, exc)
+        posts, error = [], f"{type(exc).__name__}: {exc}"
+    async with app.sessionmaker() as session:
+        db_source = await session.get(Source, source.id)
+        db_source.state = state
+        db_source.last_error = error
+        if not error:
+            db_source.last_ok_at = datetime.now(UTC)
+        await session.commit()
+    if first_time and posts:
+        # Первый проход: старые посты не нужны, берём только последние
+        posts = posts[-15:]
+    stats = await app.pipeline.process(source.id, posts) if posts else Stats()
+    if error:
+        stats.errors.append(error)
+    return stats
+
+
+async def active_sources(app: App, kinds: set[str]) -> list[Source]:
+    async with app.sessionmaker() as session:
+        rows = await session.execute(select(Source).where(Source.status == SOURCE_ACTIVE, Source.kind.in_(kinds)))
+        return list(rows.scalars())
+
+
+async def poll_group(app: App, kinds: set[str], pause: float = 1.5) -> Stats:
+    total = Stats()
+    for source in await active_sources(app, kinds):
+        s = await poll_source(app, source)
+        total.collected += s.collected
+        total.new_leads += s.new_leads
+        total.duplicates += s.duplicates
+        total.rejected += s.rejected
+        total.notified += s.notified
+        total.errors += [f"{source.title or source.address}: {e}" for e in s.errors]
+        await asyncio.sleep(pause)  # бережём источники
+    return total
+
+
+async def _loop(app: App, name: str, kinds: set[str], interval: int) -> None:
+    while True:
+        started = datetime.now(UTC)
+        try:
+            st = await poll_group(app, kinds)
+            log.info("%s: собрано %d, новых заказов %d, дублей %d, отсеяно %d, уведомлений %d, ошибок %d",
+                     name, st.collected, st.new_leads, st.duplicates, st.rejected, st.notified, len(st.errors))
+        except Exception:
+            log.exception("Цикл %s упал, повтор через интервал", name)
+        elapsed = (datetime.now(UTC) - started).total_seconds()
+        await asyncio.sleep(max(30, interval - elapsed))
+
+
+async def run_forever(settings: Settings) -> None:
+    app = await build_app(settings)
+    await seed_sources(app.sessionmaker)
+    tasks = [
+        _loop(app, "telegram", {"telegram"}, settings.poll_telegram),
+        _loop(app, "биржи", EXCHANGE_KINDS, settings.poll_exchanges),
+        _loop(app, "vk", {"vk"}, settings.poll_vk),
+        app.bot.poll_updates_forever(),
+    ]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        await app.close()
