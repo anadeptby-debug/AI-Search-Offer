@@ -9,10 +9,9 @@ label: lead — прямой заказ, need — потребность, junk �
 import json
 from pathlib import Path
 
-import anthropic
-
 from .config import get_settings
-from .pipeline.classifier import Classifier
+from .collectors.base import http_client
+from .pipeline.classifier import make_classifier
 from .pipeline.prefilter import passes, strict_passes
 
 
@@ -21,8 +20,7 @@ async def run_eval(path: str, use_llm: bool = True) -> None:
     cases = [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
     classifier = None
     if use_llm:
-        classifier = Classifier(anthropic.AsyncAnthropic(), s.llm_model, s.profile_text, s.llm_effort,
-                                s.llm_fallbacks)
+        classifier = make_classifier(s, http_client())
     tp = fp = fn = tn = 0
     misses = []
     for case in cases:

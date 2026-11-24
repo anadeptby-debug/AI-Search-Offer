@@ -5,11 +5,13 @@
 Ответ — строго по JSON-схеме (structured outputs), поэтому парсинг не ломается.
 """
 
+import asyncio
 import json
 import logging
 from dataclasses import asdict, dataclass
 
 import anthropic
+import httpx
 
 log = logging.getLogger(__name__)
 
@@ -183,3 +185,73 @@ class Classifier:
             raise RuntimeError("Ответ модели обрезан по max_tokens")
         raw = next((b.text for b in response.content if b.type == "text"), "")
         return Verdict.from_dict(json.loads(raw))
+
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+
+class OpenRouterClassifier(Classifier):
+    """Тот же классификатор через OpenRouter (формат Chat Completions).
+
+    Схема ответа передаётся как response_format json_schema со strict, а
+    provider.require_parameters=true не даёт OpenRouter молча отправить запрос туда,
+    где структурированный ответ не поддерживается: такой запрос завершится ошибкой.
+    """
+
+    def __init__(self, client: httpx.AsyncClient, api_key: str, model: str, profile: str, effort: str = "low"):
+        self.http = client
+        self.api_key = api_key
+        self.model = model
+        self.effort = effort
+        self.system = SYSTEM_TEMPLATE.format(profile=profile)
+
+    def _payload(self, text: str, source_hint: str, examples: str) -> dict:
+        return {
+            "model": self.model,
+            "max_tokens": 2048,
+            "messages": [
+                {"role": "system", "content": self.system},
+                {"role": "user", "content": self._user_prompt(text, source_hint, examples)},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "lead_verdict", "strict": True, "schema": SCHEMA},
+            },
+            "reasoning": {"effort": self.effort},
+            "provider": {"require_parameters": True},
+        }
+
+    async def classify(self, text: str, source_hint: str = "", examples: str = "") -> Verdict:
+        if not self.api_key:
+            raise RuntimeError("Не задан OPENROUTER_API_KEY")
+        headers = {"Authorization": f"Bearer {self.api_key}", "X-Title": "Lead Radar"}
+        payload = self._payload(text, source_hint, examples)
+        for attempt in range(3):
+            resp = await self.http.post(OPENROUTER_URL, json=payload, headers=headers, timeout=120)
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                await asyncio.sleep(2 ** attempt * 3)
+                continue
+            if resp.status_code >= 400:
+                raise RuntimeError(f"OpenRouter {resp.status_code}: {resp.text[:300]}")
+            break
+        data = resp.json()
+        if data.get("error"):
+            raise RuntimeError(f"OpenRouter: {data['error']}")
+        choice = (data.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        if message.get("refusal") or choice.get("finish_reason") == "refusal":
+            raise LLMRefused(str(message.get("refusal") or "refusal"))
+        if choice.get("finish_reason") == "length":
+            raise RuntimeError("Ответ модели обрезан по max_tokens")
+        content = message.get("content") or ""
+        if isinstance(content, list):  # некоторые провайдеры отдают части
+            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+        return Verdict.from_dict(json.loads(content))
+
+
+def make_classifier(settings, http: httpx.AsyncClient) -> Classifier:
+    if settings.llm_provider == "openrouter":
+        return OpenRouterClassifier(http, settings.openrouter_api_key, settings.llm_model,
+                                    settings.profile_text, settings.llm_effort)
+    return Classifier(anthropic.AsyncAnthropic(), settings.llm_model, settings.profile_text,
+                      settings.llm_effort, settings.llm_fallbacks)

@@ -5,7 +5,6 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-import anthropic
 import httpx
 from sqlalchemy import select
 
@@ -16,7 +15,7 @@ from .collectors.vk import VKCollector
 from .config import Settings
 from .db import SOURCE_ACTIVE, Source, create_schema, make_engine, make_sessionmaker
 from .notify.telegram_bot import TelegramBot
-from .pipeline.classifier import Classifier
+from .pipeline.classifier import make_classifier
 from .pipeline.process import Pipeline, Stats
 from .sources_seed import EXCHANGES, TELEGRAM_CHANNELS, VK_SEARCHES
 
@@ -50,8 +49,7 @@ async def build_app(settings: Settings, *, with_telethon: bool = True) -> App:
 
     classifier = None
     if settings.llm_enabled:
-        classifier = Classifier(anthropic.AsyncAnthropic(), settings.llm_model, settings.profile_text,
-                                settings.llm_effort, settings.llm_fallbacks)
+        classifier = make_classifier(settings, http)
     pipeline = Pipeline(settings, sm, classifier, bot.notify if bot.enabled else None)
 
     collectors: dict[str, Collector] = {

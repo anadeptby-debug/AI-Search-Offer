@@ -21,11 +21,14 @@ class Settings(BaseSettings):
     # --- ВКонтакте (сервисный ключ приложения или токен пользователя) ---
     vk_token: str = ""
 
-    # --- Claude API (ключ берётся из ANTHROPIC_API_KEY) ---
+    # --- модель ---
+    # openrouter: ключ в OPENROUTER_API_KEY; anthropic: напрямую, ключ в ANTHROPIC_API_KEY
     llm_enabled: bool = True
-    llm_model: str = "claude-opus-5-5"
+    llm_provider: str = "openrouter"
+    openrouter_api_key: str = ""
+    llm_model: str = "anthropic/claude-haiku-5.5"  # для provider=anthropic: claude-haiku-5-5
     llm_effort: str = "low"
-    llm_fallbacks: bool = True
+    llm_fallbacks: bool = True  # только для provider=anthropic
     llm_daily_limit: int = 1500  # не больше стольких вызовов классификатора в сутки
 
     # --- отбор ---
