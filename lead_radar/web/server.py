@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import selectinload
@@ -17,6 +17,7 @@ from ..db import (
     LEAD_STATUSES,
     Feedback,
     Lead,
+    LLMCache,
     RawPost,
     Source,
     create_schema,
@@ -24,7 +25,13 @@ from ..db import (
     make_sessionmaker,
 )
 from ..notify.telegram_bot import format_budget
+from ..pipeline.budget import extract_budget
 from ..pipeline.classifier import CATEGORY_LABELS, INTENT_LABELS
+from ..pipeline.dedup import simhash
+from ..pipeline.prefilter import match as word_match
+from ..pipeline.process import _PREFILTER_TO_CATEGORY
+from ..pipeline.scoring import score as calc_score
+from ..reasons import GROUPS, NOT_REJECTED, reason_label
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.globals.update(
@@ -36,6 +43,8 @@ SOURCE_KINDS = {
     "freelance_ru": "Freelance.ru", "freelancehunt": "Freelancehunt",
 }
 TEMPLATES.env.globals["SOURCE_KINDS"] = SOURCE_KINDS
+TEMPLATES.env.globals["GROUPS"] = GROUPS
+TEMPLATES.env.filters["reason"] = reason_label
 
 
 def _ago(dt: datetime | None) -> str:
@@ -231,6 +240,85 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             src.order_feed = order_feed == "1"
         await session.commit()
         return RedirectResponse("/sources", status_code=303)
+
+    # ---------- отсеянные ----------
+
+    @app.get("/rejected", response_class=HTMLResponse, dependencies=[Depends(auth)])
+    async def rejected_page(request: Request, session=Depends(session_dep), group: str = "", source: str = "",
+                            q: str = "", days: int = 7, page: int = 1):
+        since = datetime.now(UTC) - timedelta(days=max(1, min(days, 90)))
+        stmt = (select(RawPost, Source).join(Source)
+                .where(RawPost.collected_at >= since, RawPost.outcome.not_in(NOT_REJECTED)))
+        if group in GROUPS:
+            stmt = stmt.where(RawPost.outcome.startswith(group))
+        if source.isdigit():
+            stmt = stmt.where(RawPost.source_id == int(source))
+        if q:
+            like = f"%{q}%"
+            stmt = stmt.where(or_(RawPost.text.ilike(like), RawPost.title.ilike(like)))
+        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        page = max(1, page)
+        rows = (await session.execute(
+            stmt.order_by(RawPost.collected_at.desc()).offset((page - 1) * PAGE).limit(PAGE))).all()
+        sources = (await session.execute(select(Source).order_by(Source.kind, Source.title))).scalars().all()
+        return render(request, "rejected.html", rows=rows, total=total, page=page, sources=sources,
+                      pages=max(1, (total + PAGE - 1) // PAGE),
+                      f={"group": group, "source": source, "q": q, "days": days})
+
+    @app.post("/rejected/{raw_id}/rescue", dependencies=[Depends(auth)])
+    async def rescue(request: Request, raw_id: int, session=Depends(session_dep), csrf: str = Form(""),
+                     back: str = Form("")):
+        """«Это заказ»: пост из отсеянных становится заказом, ошибка запоминается как 👍."""
+        csrf_ok(request, csrf)
+        raw = await session.get(RawPost, raw_id)
+        if raw is None:
+            raise HTTPException(404)
+        source = await session.get(Source, raw.source_id)
+        text = f"{raw.title}\n{raw.text}".strip() if raw.title and not raw.text.startswith(raw.title) else raw.text
+        m = word_match(text)
+        cat = m.categories[0] if m.categories else "it_other"
+        budget = extract_budget(text)
+        lead = Lead(
+            title=raw.title or text.split("\n", 1)[0][:200], text=text, url=raw.url, intent="direct_order",
+            category=_PREFILTER_TO_CATEGORY.get(cat, cat), budget_min=budget.min, budget_max=budget.max,
+            currency=budget.currency, region="unknown", relevance=70, commercial=50, simhash=simhash(text),
+            published_at=raw.published_at, first_source_id=raw.source_id, rating=1, status="seen",
+            notes=f"Возвращён из отсеянных. Причина отсева: {reason_label(raw.outcome)}",
+        )
+        lead.score = calc_score(relevance=70, commercial=50, intent="direct_order", published_at=raw.published_at,
+                                budget=budget.max or budget.min, currency=budget.currency,
+                                source_weight=source.weight if source else 1.0)
+        session.add(lead)
+        await session.flush()
+        session.add(Feedback(lead_id=lead.id, rating=1, reason=f"возвращён из отсеянных: {raw.outcome}"))
+        # Тот же текст в других источниках — к этому же заказу; неверный вердикт модели — из кэша
+        same = (await session.execute(select(RawPost).where(RawPost.text_hash == raw.text_hash))).scalars().all()
+        for r in same:
+            if r.outcome not in ("lead", "lead_manual"):
+                r.outcome, r.lead_id = ("lead_manual" if r.id == raw.id else "duplicate"), lead.id
+        cached = await session.get(LLMCache, raw.text_hash)
+        if cached is not None:
+            await session.delete(cached)
+        await session.commit()
+        target = back if back.startswith("/") else "/rejected"
+        return RedirectResponse(target, status_code=303)
+
+    @app.get("/export/eval.jsonl", dependencies=[Depends(auth)])
+    async def export_eval(session=Depends(session_dep)):
+        """Оценённые заказы в формате `lead-radar eval`: основа для проверки качества отбора."""
+        import json
+
+        rows = (await session.execute(
+            select(Lead, Source).outerjoin(Source, Lead.first_source_id == Source.id).where(Lead.rating.is_not(None))
+        )).all()
+        lines = []
+        for lead, src in rows:
+            label = "junk" if lead.rating < 0 else ("need" if lead.intent == "potential_need" else "lead")
+            chat = bool(src and src.kind == "telegram" and (src.state or {}).get("megagroup"))
+            lines.append(json.dumps({"text": lead.text, "label": label, "order_feed": bool(src and src.order_feed),
+                                     "chat": chat}, ensure_ascii=False))
+        return Response("\n".join(lines) + "\n", media_type="application/x-ndjson",
+                        headers={"Content-Disposition": "attachment; filename=lead-radar-eval.jsonl"})
 
     # ---------- статистика ----------
 

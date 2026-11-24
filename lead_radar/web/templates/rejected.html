@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Отсеянные · Lead Radar{% endblock %}
+{% block content %}
+<p class="muted">Всё, что радар собрал, но не счёл заказом. Если среди них есть заказ, нажмите «Это заказ»: он появится в ленте, а оценка поможет модели не ошибаться так же.</p>
+<form class="filters" method="get" action="/rejected">
+<input type="search" name="q" value="{{ f.q }}" placeholder="Поиск по тексту" aria-label="Поиск">
+<select name="group" aria-label="Причина">
+<option value="">Все причины</option>
+{% for k, v in GROUPS.items() %}<option value="{{ k }}" {{ 'selected' if f.group==k }}>{{ v }}</option>{% endfor %}
+</select>
+<select name="source" aria-label="Источник">
+<option value="">Все источники</option>
+{% for s in sources %}<option value="{{ s.id }}" {{ 'selected' if f.source==s.id|string }}>{{ s.title or s.address }}</option>{% endfor %}
+</select>
+<select name="days" aria-label="Период">
+{% for d, label in [(1,'за сутки'),(7,'за неделю'),(30,'за месяц')] %}<option value="{{ d }}" {{ 'selected' if f.days==d }}>{{ label }}</option>{% endfor %}
+</select>
+<button type="submit">Показать</button>
+</form>
+<p class="muted">Найдено: {{ total }}</p>
+<div class="panel">
+{% for post, source in rows %}
+<div class="lead" style="grid-template-columns:1fr auto">
+  <div>
+    <b>{{ (post.title or post.text.split('\n')[0])[:160] }}</b>
+    <div class="meta">
+      <span class="chip">{{ post.outcome|reason }}</span>
+      <span>{{ source.title or source.address }}</span>
+      <span>{{ (post.published_at or post.collected_at)|ago }}</span>
+      {% if post.url %}<a href="{{ post.url }}" target="_blank" rel="noopener">Открыть оригинал</a>{% endif %}
+    </div>
+    <details style="margin-top:6px"><summary class="muted">Текст</summary><pre class="text">{{ post.text }}</pre></details>
+  </div>
+  <form class="actions" method="post" action="/rejected/{{ post.id }}/rescue">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="back" value="{{ request.url.path }}?{{ request.url.query }}">
+    <button type="submit">Это заказ</button>
+  </form>
+</div>
+{% else %}
+<p class="muted">Ничего не отсеяно за выбранный период.</p>
+{% endfor %}
+</div>
+{% if pages > 1 %}
+<p>{% for p in range(1, pages + 1) %}{% if p == page %}<b>{{ p }}</b>{% else %}<a href="?q={{ f.q|urlencode }}&group={{ f.group }}&source={{ f.source }}&days={{ f.days }}&page={{ p }}">{{ p }}</a>{% endif %} {% endfor %}</p>
+{% endif %}
+{% endblock %}

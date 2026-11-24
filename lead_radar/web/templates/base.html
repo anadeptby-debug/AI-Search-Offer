@@ -49,6 +49,7 @@ pre.text{white-space:pre-wrap;font:inherit;margin:0}
 {% if request.session.get('ok') %}
 <nav>
 <a href="/" class="{{ 'on' if request.url.path == '/' }}">Заказы</a>
+<a href="/rejected" class="{{ 'on' if request.url.path.startswith('/rejected') }}">Отсеянные</a>
 <a href="/sources" class="{{ 'on' if request.url.path.startswith('/sources') }}">Источники</a>
 <a href="/stats" class="{{ 'on' if request.url.path.startswith('/stats') }}">Статистика</a>
 </nav>

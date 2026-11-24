@@ -13,29 +13,45 @@ def test_website_is_in_profile():
     assert ok
 
 
-def test_self_promo_rejected():
-    assert match("Меня зовут Иван, делаю ботов и сайты, моё портфолио по ссылке").rejected == "anti"
+def test_self_promo_is_only_flagged():
+    m = match("Меня зовут Иван, делаю ботов и сайты, моё портфолио по ссылке")
+    assert "self_promo" in m.flags and not m.matched  # без модели — отказ
+    ok, _ = passes("Меня зовут Иван, делаю ботов и сайты, моё портфолио по ссылке", order_feed=True, chat=False)
+    assert ok  # с моделью — решает модель
 
 
-def test_ad_rejected_even_in_order_feed():
-    ok, _ = passes("Бесплатный курс по нейросетям! Регистрируйся по ссылке, erid: 123", order_feed=True, chat=False)
-    assert not ok
+def test_client_introducing_themself_reaches_model():
+    text = "Здравствуйте, меня зовут Анна, нужен сайт для стоматологии с онлайн-записью"
+    assert passes(text, order_feed=False, chat=False)[0]
+    assert passes("Нужен бот для розыгрышей в Telegram-канале, с проверкой подписки", order_feed=False, chat=True)[0]
 
 
-def test_off_profile_title_veto():
+def test_marked_ad_always_rejected():
+    ok, m = passes("Бесплатный курс по нейросетям! Регистрируйся по ссылке, erid: 123", order_feed=True, chat=False)
+    assert not ok and m.hard == "ad"
+
+
+def test_off_profile_title_veto_flag():
     text = "Графический дизайнер на маркетплейсы\nЖелательно умение работать с нейросетями"
-    assert match(text).rejected == "veto"
+    assert "veto" in match(text).flags
 
 
-def test_staff_vacancy_rejected():
+def test_staff_vacancy_flag():
     assert match("Python-разработчик в штат, оклад 200к, офис в Москве").rejected == "staff"
 
 
-def test_chat_needs_need_marker():
-    ok, _ = passes("Сегодня обновили интеграцию с CRM, всё летает", order_feed=False, chat=True)
-    assert not ok
-    ok, _ = passes("Подскажите, кто может сделать интеграцию сайта с CRM?", order_feed=False, chat=True)
-    assert ok
+def test_chat_topic_is_enough_for_model_but_not_without_it():
+    from lead_radar.pipeline.prefilter import strict_passes
+
+    ok, m = passes("У нас 200 заявок в день из CRM, менеджеры уже не вывозят", order_feed=False, chat=True)
+    assert ok  # тема есть — решает модель
+    assert not passes("Всем доброе утро, отличная погода сегодня в Минске", order_feed=False, chat=True)[0]
+    assert not strict_passes(match("Сегодня обновили интеграцию с CRM, всё летает"), order_feed=False, chat=True)
+
+
+def test_short_abbreviations_whole_word_only():
+    assert match("Нужна помощь с ИИ для обработки заявок").topic
+    assert not match("Продаю велосипед, состояние отличное, самовывоз из центра").topic  # «ии» внутри слов
 
 
 def test_budget_variants():

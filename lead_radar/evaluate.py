@@ -13,7 +13,7 @@ import anthropic
 
 from .config import get_settings
 from .pipeline.classifier import Classifier
-from .pipeline.prefilter import passes
+from .pipeline.prefilter import passes, strict_passes
 
 
 async def run_eval(path: str, use_llm: bool = True) -> None:
@@ -31,7 +31,8 @@ async def run_eval(path: str, use_llm: bool = True) -> None:
         predicted = ok
         reason = f"префильтр: {match.rejected or 'нет маркера потребности'}" if not ok else ""
         if ok and classifier is None:
-            predicted = match.matched  # без модели решают слова (как в рабочем режиме)
+            # без модели решают слова в строгом режиме (как в рабочем режиме)
+            predicted = strict_passes(match, order_feed=case.get("order_feed", False), chat=case.get("chat", False))
             reason = "" if predicted else f"слова: {match.rejected}"
         if ok and classifier is not None:
             verdict = await classifier.classify(case["text"], "eval")

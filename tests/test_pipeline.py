@@ -88,6 +88,16 @@ async def test_llm_rejection_and_cache(env):
     assert clf.calls == 1 and sent == []
 
 
+async def test_rejected_text_is_rechecked_not_skipped(env):
+    pipe, sm, clf, _ = env
+    text = "Нужен дизайн упаковки для чая и разработка сайта-визитки под него"
+    await pipe.process(1, [post("1", text)])
+    await pipe.process(2, [Post(external_id="x", text=text)])
+    async with sm() as s:
+        outcomes = [r.outcome for r in (await s.execute(select(RawPost))).scalars()]
+    assert outcomes == ["llm_off_topic", "llm_off_topic"] and clf.calls == 1  # второй раз — из кэша
+
+
 async def test_old_posts_not_notified(env):
     pipe, sm, clf, sent = env
     st = await pipe.process(1, [post("1", TEXT, hours=100)])

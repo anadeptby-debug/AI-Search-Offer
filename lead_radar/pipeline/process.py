@@ -14,7 +14,7 @@ from ..db import Lead, LLMCache, RawPost, Source
 from .budget import extract_budget
 from .classifier import Classifier, LLMRefused, Verdict, feedback_block
 from .dedup import is_near_duplicate, is_same_order, simhash, text_hash
-from .prefilter import passes
+from .prefilter import passes, strict_passes
 from .scoring import freshness, score
 
 log = logging.getLogger(__name__)
@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 Notifier = Callable[[Lead, Source], Awaitable[None]]
 
 # Категории префильтра → категории модели (когда модель выключена)
-_PREFILTER_TO_CATEGORY = {"python": "other"}
+_PREFILTER_TO_CATEGORY = {"dev": "it_other"}
 
 
 @dataclass
@@ -79,23 +79,23 @@ class Pipeline:
         return verdict
 
     async def _find_duplicate_lead(self, session: AsyncSession, h: str, sh: int,
-                                   text: str) -> tuple[Lead | None, bool]:
-        """(заказ, найден ли такой же текст без заказа)."""
+                                   text: str) -> Lead | None:
+        """Уже известный заказ с тем же или почти тем же текстом.
+        Текст, который раньше отсеяли, заново идёт через фильтр и модель: ошибка не должна
+        повторяться (повтор того же текста модель не оплачивает — вердикт берётся из кэша)."""
         since = datetime.now(UTC) - timedelta(days=self.settings.dedup_window_days)
-        rows = (await session.execute(
-            select(RawPost.lead_id, RawPost.outcome).where(RawPost.text_hash == h, RawPost.collected_at >= since)
-        )).all()
-        for lead_id, _ in rows:
-            if lead_id:
-                return await session.get(Lead, lead_id), False
-        seen_rejected = bool(rows)
+        lead_id = await session.scalar(
+            select(RawPost.lead_id).where(RawPost.text_hash == h, RawPost.collected_at >= since,
+                                          RawPost.lead_id.is_not(None)).limit(1))
+        if lead_id:
+            return await session.get(Lead, lead_id)
         recent = (await session.execute(
             select(Lead).where(Lead.created_at >= since)
         )).scalars().all()
         for lead in recent:
             if is_near_duplicate(lead.simhash, sh) or is_same_order(lead.text, text):
-                return lead, False
-        return None, seen_rejected
+                return lead
+        return None
 
     async def process(self, source_id: int, posts: list[Post]) -> Stats:
         stats = Stats()
@@ -129,31 +129,29 @@ class Pipeline:
         )
         sh = simhash(text)
         # Ищем дубли до добавления записи: иначе autoflush найдёт её саму
-        dup, seen_rejected = await self._find_duplicate_lead(session, h, sh, text)
+        dup = await self._find_duplicate_lead(session, h, sh, text)
         session.add(raw)
         if dup is not None:
             raw.outcome, raw.lead_id = "duplicate", dup.id
             stats.duplicates += 1
             return
-        if seen_rejected:
-            raw.outcome = "duplicate_rejected"
-            stats.rejected += 1
-            return
 
         chat = source.kind == "telegram" and bool((source.state or {}).get("megagroup"))
         ok, match = passes(text, order_feed=source.order_feed, chat=chat)
         if not ok:
-            raw.outcome = f"prefilter_{match.rejected or 'noneed'}"
+            raw.outcome = f"prefilter_{match.hard or 'nomatch'}"
             stats.rejected += 1
             return
 
         hint = f"{source.kind} {source.title or source.address}".strip()
         verdict = await self._verdict(session, h, text, hint)
-        if verdict is None:
-            verdict = self._heuristic_verdict(match, source.order_feed)
+        by_words = verdict is None
+        if by_words:
+            verdict = self._heuristic_verdict(match, source.order_feed, chat)
 
         if not verdict.is_lead:
-            raw.outcome = f"llm_{verdict.reject_reason or 'rejected'}"
+            raw.outcome = (f"words_{verdict.reject_reason}" if by_words
+                           else f"llm_{verdict.reject_reason or 'rejected'}")
             stats.rejected += 1
             return
         if verdict.region not in self.settings.regions():
@@ -214,11 +212,11 @@ class Pipeline:
         return freshness(lead.published_at) > 0  # не старше трёх суток
 
     @staticmethod
-    def _heuristic_verdict(match, order_feed: bool) -> Verdict:
-        """Модель выключена или лимит исчерпан: решаем по словам, строже и с осторожными оценками.
-        Ленты заказов без модели тоже проходят только по совпадению темы."""
-        if not match.matched:
-            return Verdict(intent="not_lead", reject_reason="no_tech_work", tech_work=False)
+    def _heuristic_verdict(match, order_feed: bool, chat: bool) -> Verdict:
+        """Модель выключена или лимит исчерпан: решаем по словам, строго и с осторожными оценками.
+        Такие отказы видны в «Отсеянных» с пометкой «без модели»."""
+        if not strict_passes(match, order_feed=order_feed, chat=chat):
+            return Verdict(intent="not_lead", reject_reason=match.rejected or "noneed", tech_work=False)
         cat = _PREFILTER_TO_CATEGORY.get(match.categories[0], match.categories[0])
         return Verdict(
             task="", tech_work=True, employment="project",
