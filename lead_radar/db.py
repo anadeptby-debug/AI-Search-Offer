@@ -103,6 +103,7 @@ class Lead(Base):
     budget_max: Mapped[int | None] = mapped_column(Integer)
     currency: Mapped[str] = mapped_column(String(8), default="")
     deadline: Mapped[str] = mapped_column(String(255), default="")
+    responses: Mapped[int | None] = mapped_column(Integer)  # сколько откликов уже есть на бирже
     region: Mapped[str] = mapped_column(String(16), default="unknown")
     relevance: Mapped[int] = mapped_column(Integer, default=0)
     commercial: Mapped[int] = mapped_column(Integer, default=0)

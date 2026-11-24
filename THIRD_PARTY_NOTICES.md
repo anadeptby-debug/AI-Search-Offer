@@ -7,9 +7,17 @@
 | [Davidsedaliana/tg-lead-radar](https://github.com/Davidsedaliana/tg-lead-radar) | парсер t.me/s, опрос истории через Telethon, фильтр по основам слов, хэш-дедуп, приёмы промпта, eval | `collectors/telegram_web.py`, `collectors/telegram_user.py`, `pipeline/prefilter.py`, `pipeline/dedup.py`, `pipeline/classifier.py`, `evaluate.py`, `sources_seed.py` |
 | [pica105/work-parser](https://github.com/pica105/work-parser) | список Telegram-каналов, словари ключевых и стоп-слов, разбор цен | `sources_seed.py`, `pipeline/prefilter.py`, `pipeline/budget.py` |
 
-Только идеи, без кода (у репозиториев нет лицензии или нет файла LICENSE): alwawista/freelance-order-catcher,
-kaliganov/telegram-agent, wibesite/telegram-job-aggregator, AdamParadiseGr/tg-lead-parser-public,
-Voranthis/nexio-freelance-bot, zzzimbur/freelance-monitor-bot.
+Репозитории без лицензии (или без файла LICENSE) изучены с разрешения владельца проекта; код из них
+не копировался, идеи реализованы заново:
+
+| Откуда | Идея | Где у нас |
+|---|---|---|
+| alwawista/freelance-order-catcher | узкие рубрики FL.ru и Kwork, число откликов как мера конкуренции | `sources_seed.py`, `collectors/exchanges.py`, `pipeline/scoring.py` |
+| zzzimbur/freelance-monitor-bot | оценки 👍/👎 как примеры для модели | `pipeline/classifier.py`, `pipeline/process.py` |
+| Voranthis/nexio-freelance-bot | обход упоминаний каналов, число подписчиков из t.me/s | `discovery.py` |
+| kaliganov/telegram-agent | поиск чатов по темам через аккаунт, очередь «найдено → одобрено» | `discovery.py` |
+| AdamParadiseGr/tg-lead-parser-public | двухступенчатый отбор: слова, затем модель | `pipeline/` |
+| wibesite/telegram-job-aggregator | единый интерфейс сборщиков | `collectors/` |
 
 Для этапа откликов планируется подключить comol/Humanizer_RU и tsalkin/russian-humanizer (MIT).
 

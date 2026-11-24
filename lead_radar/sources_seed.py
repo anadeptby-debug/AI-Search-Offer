@@ -37,8 +37,12 @@ TELEGRAM_CHANNELS: list[tuple[str, str, bool]] = [
 
 # (вид, адрес, название, статус, лента заказов?)
 EXCHANGES: list[tuple[str, str, str, str, bool]] = [
-    ("fl", "https://www.fl.ru/rss/all.xml", "FL.ru", "active", True),
-    ("kwork", "all", "Kwork: биржа проектов", "active", True),
+    # FL.ru: только нужные рубрики — меньше шума и вызовов модели
+    ("fl", "https://www.fl.ru/rss/all.xml?category=5", "FL.ru: Программирование", "active", True),
+    ("fl", "https://www.fl.ru/rss/all.xml?category=2", "FL.ru: Сайты", "active", True),
+    ("fl", "https://www.fl.ru/rss/all.xml?category=31", "FL.ru: AI", "active", True),
+    ("fl", "https://www.fl.ru/rss/all.xml?category=34", "FL.ru: Мессенджеры", "active", True),
+    ("kwork", "41", "Kwork: Программирование и IT", "active", True),
     ("freelance_ru", "all", "Freelance.ru", "active", True),
     # Заказчики в основном из Украины — включить вручную, если нужно
     ("freelancehunt", "all", "Freelancehunt", "paused", True),

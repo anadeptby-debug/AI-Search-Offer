@@ -157,6 +157,23 @@ async def _loop(app: App, name: str, kinds: set[str], interval: int) -> None:
         await asyncio.sleep(max(30, interval - elapsed))
 
 
+async def _discover_loop(app: App, interval: int = 24 * 3600) -> None:
+    from .discovery import discover
+
+    await asyncio.sleep(600)  # не в момент старта
+    while True:
+        try:
+            tg = app.telethon if app.telethon is not None and await app.telethon.is_user_authorized() else None
+            added = await discover(app.sessionmaker, app.http, tg)
+            if added:
+                names = ", ".join(f"@{e.username}" for e in added[:10])
+                await app.bot.send_text(f"Найдены новые источники ({len(added)}): {names}. "
+                                        "Проверьте их в панели, раздел «Источники».")
+        except Exception:
+            log.exception("Поиск источников упал")
+        await asyncio.sleep(interval)
+
+
 async def run_forever(settings: Settings) -> None:
     app = await build_app(settings)
     await seed_sources(app.sessionmaker)
@@ -165,6 +182,7 @@ async def run_forever(settings: Settings) -> None:
         _loop(app, "биржи", EXCHANGE_KINDS, settings.poll_exchanges),
         _loop(app, "vk", {"vk"}, settings.poll_vk),
         app.bot.poll_updates_forever(),
+        _discover_loop(app),
     ]
     try:
         await asyncio.gather(*tasks)

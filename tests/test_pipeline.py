@@ -16,7 +16,8 @@ class FakeClassifier:
     def __init__(self):
         self.calls = 0
 
-    async def classify(self, text, hint=""):
+    async def classify(self, text, hint="", examples=""):
+        self.examples = examples
         self.calls += 1
         if "дизайн" in text.lower():
             return Verdict(intent="not_lead", reject_reason="off_topic", tech_work=False, employment="project")
@@ -91,3 +92,21 @@ async def test_old_posts_not_notified(env):
     pipe, sm, clf, sent = env
     st = await pipe.process(1, [post("1", TEXT, hours=100)])
     assert st.new_leads == 1 and sent == []
+
+
+async def test_feedback_reaches_classifier(env):
+    pipe, sm, clf, _ = env
+    await pipe.process(1, [post("1", TEXT)])
+    async with sm() as s:
+        lead = (await s.execute(select(Lead))).scalar_one()
+        lead.rating = 1
+        await s.commit()
+    await pipe.process(1, [post("2", "Нужно сделать парсер маркетплейса Wildberries с выгрузкой в Excel, бюджет 20к")])
+    assert "Бот для записи" in clf.examples
+
+
+def test_competition_affects_score():
+    from lead_radar.pipeline.scoring import score
+
+    base = dict(relevance=80, commercial=70, intent="direct_order", published_at=None, budget=None, currency="")
+    assert score(**base, responses=0) > score(**base) > score(**base, responses=40)

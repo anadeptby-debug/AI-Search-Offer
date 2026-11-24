@@ -19,6 +19,7 @@
 {% set st = stats.get(s.id, (0, 0, 0)) %}
 <tr>
 <td><b>{{ s.title or s.address }}</b><br><span class="muted">{{ SOURCE_KINDS.get(s.kind, s.kind) }} · {{ s.address }}{{ ' · лента заказов' if s.order_feed }}</span>
+{% if s.note %}<div class="muted" style="font-size:12px">{{ s.note }}</div>{% endif %}
 {% if s.last_error %}<div class="err">{{ s.last_error[:160] }}</div>{% endif %}</td>
 <td>{{ st[0] or 0 }}</td><td>{{ st[1] or 0 }}</td><td>{{ good.get(s.id, 0) }}</td>
 <td>{{ s.last_ok_at|ago }}</td>

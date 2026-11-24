@@ -12,7 +12,7 @@ from ..collectors.base import Post
 from ..config import Settings
 from ..db import Lead, LLMCache, RawPost, Source
 from .budget import extract_budget
-from .classifier import Classifier, LLMRefused, Verdict
+from .classifier import Classifier, LLMRefused, Verdict, feedback_block
 from .dedup import is_near_duplicate, is_same_order, simhash, text_hash
 from .prefilter import passes
 from .scoring import freshness, score
@@ -48,6 +48,18 @@ class Pipeline:
         self.sessionmaker = sessionmaker
         self.classifier = classifier
         self.notifier = notifier
+        self._examples: str | None = None
+
+    async def _feedback_examples(self, session: AsyncSession) -> str:
+        """Последние оценки 👍/👎 — по 6 каждого вида. Считаются раз на пачку постов."""
+        if self._examples is None:
+            async def last(rating: int) -> list[str]:
+                rows = await session.execute(
+                    select(Lead.summary, Lead.title).where(Lead.rating == rating)
+                    .order_by(Lead.updated_at.desc()).limit(6))
+                return [(s or t or "")[:160] for s, t in rows.all()]
+            self._examples = feedback_block(await last(1), await last(-1))
+        return self._examples
 
     async def _llm_calls_today(self, session: AsyncSession) -> int:
         since = datetime.now(UTC) - timedelta(days=1)
@@ -62,7 +74,7 @@ class Pipeline:
         if await self._llm_calls_today(session) >= self.settings.llm_daily_limit:
             log.warning("Дневной лимит вызовов модели исчерпан — пост оценён без модели")
             return None
-        verdict = await self.classifier.classify(text, hint)
+        verdict = await self.classifier.classify(text, hint, await self._feedback_examples(session))
         session.add(LLMCache(text_hash=h, model=self.classifier.model, verdict=verdict.to_dict()))
         return verdict
 
@@ -87,6 +99,7 @@ class Pipeline:
 
     async def process(self, source_id: int, posts: list[Post]) -> Stats:
         stats = Stats()
+        self._examples = None
         async with self.sessionmaker() as session:
             source = await session.get(Source, source_id)
             for post in posts:
@@ -166,6 +179,7 @@ class Pipeline:
             budget_max=bmax or None,
             currency=currency,
             deadline=extra.get("deadline") or verdict.deadline,
+            responses=extra.get("responses"),
             region=verdict.region,
             relevance=verdict.relevance,
             commercial=verdict.commercial,
@@ -176,6 +190,7 @@ class Pipeline:
         lead.score = score(
             relevance=verdict.relevance, commercial=verdict.commercial, intent=verdict.intent,
             published_at=published, budget=bmax or bmin, currency=currency, source_weight=source.weight,
+            responses=extra.get("responses"),
         )
         session.add(lead)
         await session.flush()

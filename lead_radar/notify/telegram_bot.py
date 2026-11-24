@@ -34,7 +34,8 @@ def render_card(lead: Lead, source: Source, panel_url: str = "") -> str:
         f"{marker} <b>{html.escape(intent)}</b> · скор {lead.score} · {html.escape(CATEGORY_LABELS.get(lead.category, lead.category))}",
         f"<b>{html.escape(lead.summary or lead.title)}</b>",
         "",
-        f"Бюджет: {html.escape(format_budget(lead))}" + (f"\nСрок: {html.escape(lead.deadline)}" if lead.deadline else ""),
+        f"Бюджет: {html.escape(format_budget(lead))}" + (f"\nСрок: {html.escape(lead.deadline)}" if lead.deadline else "")
+        + (f"\nОткликов: {lead.responses}" if lead.responses is not None else ""),
         f"Источник: {html.escape(source.title or source.address)}",
         "",
         f"<blockquote expandable>{html.escape(excerpt)}</blockquote>",

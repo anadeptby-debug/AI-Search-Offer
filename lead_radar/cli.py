@@ -5,6 +5,7 @@
   lead-radar seed       — добавить стартовые источники
   lead-radar check      — один проход по всем активным источникам с отчётом (без уведомлений)
   lead-radar eval FILE  — проверка фильтра и модели на размеченном наборе
+  lead-radar discover   — поиск новых Telegram-каналов и групп (попадут в панель кандидатами)
 """
 
 import argparse
@@ -67,6 +68,19 @@ async def _check() -> None:
     await app.close()
 
 
+async def _discover() -> None:
+    from .app import build_app
+    from .discovery import discover
+
+    app = await build_app(get_settings())
+    tg = app.telethon if app.telethon is not None and await app.telethon.is_user_authorized() else None
+    added = await discover(app.sessionmaker, app.http, tg)
+    print(f"Новых кандидатов: {len(added)}")
+    for ev in added:
+        print(f"  @{ev.username} — {ev.title}: доля заказов {ev.lead_share:.0%}, подписчиков {ev.subscribers}")
+    await app.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="lead-radar")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -75,6 +89,7 @@ def main() -> None:
     sub.add_parser("login")
     sub.add_parser("seed")
     sub.add_parser("check")
+    sub.add_parser("discover")
     ev = sub.add_parser("eval")
     ev.add_argument("file")
     ev.add_argument("--no-llm", action="store_true", help="только префильтр, без вызовов модели")
@@ -96,6 +111,8 @@ def main() -> None:
         asyncio.run(_seed())
     elif args.cmd == "check":
         asyncio.run(_check())
+    elif args.cmd == "discover":
+        asyncio.run(_discover())
     elif args.cmd == "eval":
         from .evaluate import run_eval
 

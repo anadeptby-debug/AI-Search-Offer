@@ -33,11 +33,28 @@ def budget_points(amount: int | None, currency: str) -> float:
     return -5  # «бот за 500 рублей»
 
 
+def competition_points(responses: int | None) -> float:
+    """Мало откликов — выше шанс. Идея сортировки по числу откликов — из freelance-order-catcher."""
+    if responses is None:
+        return 0.0
+    if responses == 0:
+        return 6
+    if responses <= 3:
+        return 3
+    if responses >= 30:
+        return -10
+    if responses >= 15:
+        return -5
+    return 0.0
+
+
 def score(*, relevance: int, commercial: int, intent: str, published_at: datetime | None,
-          budget: int | None, currency: str, source_weight: float = 1.0, now: datetime | None = None) -> int:
+          budget: int | None, currency: str, source_weight: float = 1.0, now: datetime | None = None,
+          responses: int | None = None) -> int:
     base = 0.55 * relevance + 0.30 * commercial
     base += 10 * freshness(published_at, now)
     base += budget_points(budget, currency)
+    base += competition_points(responses)
     if intent == "potential_need":
         base -= 8  # потребность ценна, но до заказа ещё далеко
     base *= max(0.3, min(1.5, source_weight))

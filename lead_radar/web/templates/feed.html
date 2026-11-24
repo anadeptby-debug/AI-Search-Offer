@@ -36,6 +36,7 @@
       <span class="chip">{{ CATEGORIES.get(lead.category, lead.category) }}</span>
       <span>Бюджет: {{ format_budget(lead) }}</span>
       {% if lead.deadline %}<span>Срок: {{ lead.deadline }}</span>{% endif %}
+      {% if lead.responses is not none %}<span>Откликов: {{ lead.responses }}</span>{% endif %}
       <span>{{ lead.first_source.title if lead.first_source else '' }}</span>
       {% if counts.get(lead.id, 1) > 1 %}<span>Публикаций: {{ counts[lead.id] }}</span>{% endif %}
       <span>{{ (lead.published_at or lead.created_at)|ago }}</span>

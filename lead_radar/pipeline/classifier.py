@@ -124,6 +124,19 @@ class Verdict:
         return asdict(self)
 
 
+def feedback_block(positive: list[str], negative: list[str]) -> str:
+    """Оценки владельца как примеры для модели. Идея — из freelance-monitor-bot: последние
+    понравившиеся и отклонённые заказы подсказывают, что ценить выше, а что ниже."""
+    lines = []
+    if positive:
+        lines.append("Владелец отметил как подходящие (похожие оценивай выше):")
+        lines += [f"- {t}" for t in positive]
+    if negative:
+        lines.append("Владелец отметил как неподходящие (похожие оценивай ниже):")
+        lines += [f"- {t}" for t in negative]
+    return "\n".join(lines)
+
+
 class LLMRefused(RuntimeError):
     pass
 
@@ -137,15 +150,16 @@ class Classifier:
         self.fallbacks = fallbacks
         self.system = SYSTEM_TEMPLATE.format(profile=profile)
 
-    def _user_prompt(self, text: str, source_hint: str) -> str:
-        return f"Источник: {source_hint}\n\nТекст публикации:\n{text[:12000]}"
+    def _user_prompt(self, text: str, source_hint: str, examples: str = "") -> str:
+        prefix = f"{examples}\n\n" if examples else ""
+        return f"{prefix}Источник: {source_hint}\n\nТекст публикации:\n{text[:12000]}"
 
-    async def classify(self, text: str, source_hint: str = "") -> Verdict:
+    async def classify(self, text: str, source_hint: str = "", examples: str = "") -> Verdict:
         kwargs = dict(
             model=self.model,
             max_tokens=2048,
             system=[{"type": "text", "text": self.system, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": self._user_prompt(text, source_hint)}],
+            messages=[{"role": "user", "content": self._user_prompt(text, source_hint, examples)}],
             output_config={"effort": self.effort, "format": {"type": "json_schema", "schema": SCHEMA}},
         )
         if self.fallbacks:

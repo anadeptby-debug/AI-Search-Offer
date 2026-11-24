@@ -114,6 +114,7 @@ def parse_kwork_state(html: str) -> list[Post]:
                     "currency": "RUB",
                     "deadline": f"{w['max_days']} дн." if w.get("max_days") else "",
                     "category_id": w.get("category_id"),
+                    "responses": _int(w.get("kwork_count")),
                 },
             )
         )
@@ -128,7 +129,7 @@ class KworkCollector:
         self.client = client
 
     async def fetch(self, address: str, state: dict) -> list[Post]:
-        # address: «all» или id рубрики Kwork (параметр c= в адресе биржи)
+        # address: «all» или id рубрики Kwork (параметр c= в адресе биржи; 41 — «Программирование и IT»)
         params = {} if address in ("", "all") else {"c": address}
         posts: list[Post] = []
         for page in range(1, self.pages + 1):
@@ -166,6 +167,10 @@ def parse_freelance_ru(html: str) -> list[Post]:
                 published = datetime.fromisoformat(f"{y}-{mo}-{d}T{h}:{mi}:00{MSK_OFFSET}")
                 break
         chips = [c.text(strip=True) for c in card.css(".task-chip") if not c.text(strip=True).startswith("+")]
+        responses = None
+        for item in card.css(".task-card__foot-item"):
+            if item.css_first(".fa-comments") is not None:
+                responses = _int(item.text(strip=True))
         posts.append(
             Post(
                 external_id=m.group(1),
@@ -173,7 +178,7 @@ def parse_freelance_ru(html: str) -> list[Post]:
                 text=desc,
                 url=f"https://freelance.ru{href}",
                 published_at=published,
-                extra={"budget_raw": budget, "category": ", ".join(chips)},
+                extra={"budget_raw": budget, "category": ", ".join(chips), "responses": responses},
             )
         )
     return posts
@@ -216,6 +221,7 @@ def parse_freelancehunt(payload: dict) -> list[Post]:
                     "budget_max": budget.get("amount"),
                     "currency": budget.get("currency") or "",
                     "category": ", ".join(s.get("name", "") for s in a.get("skills") or []),
+                    "responses": _int(a.get("bid_count")),
                 },
             )
         )
@@ -234,6 +240,13 @@ class FreelancehuntCollector:
         resp = await self.client.get("https://api.freelancehunt.com/v2/projects")
         resp.raise_for_status()
         return _seen_filter(parse_freelancehunt(resp.json()), state)
+
+
+def _int(value) -> int | None:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
 
 
 def now() -> datetime:
