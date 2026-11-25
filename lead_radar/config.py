@@ -31,8 +31,6 @@ class Settings(BaseSettings):
     llm_fallbacks: bool = True  # только для provider=anthropic
     # модель для черновиков откликов (вызывается по кнопке, поэтому можно сильнее и дороже)
     reply_model: str = "anthropic/claude-opus-5.5"  # для provider=anthropic: claude-opus-5-5
-    # ссылка на Mini App с портфолио (t.me/<бот>/<app>); в откликах «от себя» ведёт сразу на нужный кейс
-    portfolio_url: str = ""
     reply_voice: str = "auto"  # auto | solo (от себя) | team (от команды)
     reply_solo_max_budget: int = 30000  # в рублях: дешевле — отклик от себя, дороже — от команды
     # черновик готовится сразу после уведомления, если скор не ниже порога (0 — выключено)
