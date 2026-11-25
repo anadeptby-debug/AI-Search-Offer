@@ -20,6 +20,7 @@
     <textarea id="reply-text" name="final" style="min-height:200px">{{ reply.final }}</textarea>
     <p class="meta">
       <span>Читаемость: {{ reply.score }}/100</span>
+      <span>Голос: {{ VOICES.get(reply.voice, reply.voice) }}</span>
       {% if reply.cases %}{% for cid in reply.cases %}<span>Кейс: {% if case_titles[cid][1] %}<a href="{{ case_titles[cid][1] }}" target="_blank" rel="noopener">{{ case_titles[cid][0] }}</a>{% else %}{{ case_titles[cid][0] }}{% endif %}</span>{% endfor %}
       {% else %}<span>Подходящего кейса нет: отклик опирается на план решения</span>{% endif %}
       {% if reply.sent_at %}<span>Отправлен {{ reply.sent_at|ago }}</span>{% endif %}
@@ -36,6 +37,11 @@
   {% endif %}
   <form method="post" action="/leads/{{ lead.id }}/reply" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='Готовлю черновик, до минуты…'">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <select name="voice" aria-label="От чьего имени">
+      <option value="auto">Голос: авто (мелкий заказ — от себя)</option>
+      <option value="solo">От себя (я)</option>
+      <option value="team">От команды (мы)</option>
+    </select>
     <button class="{{ '' if reply else 'primary' }}" type="submit">{{ 'Новый черновик' if reply else 'Подготовить отклик' }}</button>
   </form>
   <h3>Публикации</h3>

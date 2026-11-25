@@ -48,6 +48,7 @@ SOURCE_KINDS = {
 }
 TEMPLATES.env.globals["SOURCE_KINDS"] = SOURCE_KINDS
 TEMPLATES.env.globals["GROUPS"] = GROUPS
+TEMPLATES.env.globals["VOICES"] = {"solo": "от себя (я)", "team": "от команды (мы)"}
 TEMPLATES.env.filters["reason"] = reason_label
 
 
@@ -172,19 +173,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                       error=request.query_params.get("error", ""))
 
     @app.post("/leads/{lead_id}/reply", dependencies=[Depends(auth)])
-    async def make_reply(request: Request, lead_id: int, session=Depends(session_dep), csrf: str = Form("")):
+    async def make_reply(request: Request, lead_id: int, session=Depends(session_dep), csrf: str = Form(""),
+                         voice: str = Form("auto")):
         csrf_ok(request, csrf)
         lead = await session.get(Lead, lead_id)
         if lead is None:
             raise HTTPException(404)
+        source = await session.get(Source, lead.first_source_id) if lead.first_source_id else None
         try:
             async with http_client() as http:
-                d = await draft_reply(settings, http, lead)
+                d = await draft_reply(settings, http, lead, voice=voice, source_kind=source.kind if source else "")
         except Exception as exc:
             from urllib.parse import quote
             return RedirectResponse(f"/leads/{lead_id}?error={quote(str(exc)[:200])}#reply", status_code=303)
         session.add(Reply(lead_id=lead_id, draft=d.text, final=d.text, score=d.score, issues=d.issues,
-                          findings=d.findings, cases=d.cases, model=settings.reply_model))
+                          findings=d.findings, cases=d.cases, model=settings.reply_model, voice=d.voice))
         await session.commit()
         return RedirectResponse(f"/leads/{lead_id}#reply", status_code=303)
 

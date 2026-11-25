@@ -51,6 +51,8 @@ async def build_app(settings: Settings, *, with_telethon: bool = True) -> App:
     if settings.llm_enabled:
         classifier = make_classifier(settings, http)
     pipeline = Pipeline(settings, sm, classifier, bot.notify if bot.enabled else None)
+    if bot.enabled:
+        pipeline.after_notify = bot.schedule_draft
 
     collectors: dict[str, Collector] = {
         "fl": FLCollector(http),

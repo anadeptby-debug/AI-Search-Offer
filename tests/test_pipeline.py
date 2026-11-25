@@ -120,3 +120,23 @@ def test_competition_affects_score():
 
     base = dict(relevance=80, commercial=70, intent="direct_order", published_at=None, budget=None, currency="")
     assert score(**base, responses=0) > score(**base) > score(**base, responses=40)
+
+
+async def test_auto_draft_after_commit(env):
+    pipe, sm, _, _ = env
+
+    async def notifier(lead, source):
+        return 777
+
+    pipe.notifier = notifier
+    called = []
+
+    def after(lead_id, message_id):
+        called.append((lead_id, message_id))
+
+    pipe.after_notify = after
+    await pipe.process(1, [post("1", TEXT)])
+    assert called == [(1, 777)]
+    pipe.settings.auto_draft_min_score = 0
+    await pipe.process(1, [post("2", "Нужно сделать парсер маркетплейса Wildberries с выгрузкой в Excel, бюджет 20к")])
+    assert len(called) == 1

@@ -33,12 +33,27 @@ BANNED = [
     "команда профессионалов", "качественно и в срок", "под ключ по доступной цене", "гарантируем",
     "готов приступить немедленно", "буду рад сотрудничеству", "с уважением", "имеем опыт",
 ]
-EXPERIENCE = re.compile(r"(?<!\w)(делали|сделали|реализовали|внедрили|разработали|наш(?:ем|их)? (?:проект|кейс)|"
+EXPERIENCE = re.compile(r"(?<!\w)(делали|сделали|реализовали|внедрили|разработали|делал|сделал|реализовал|"
+                        r"внедрил|разработал|наш(?:ем|их)? (?:проект|кейс)|мо(?:й|ем|их) (?:проект|кейс)|"
                         r"у нас был|в прошлом проекте|аналогичн\w* проект)", re.IGNORECASE)
 NUMBER = re.compile(r"\d[\d\s]*(?:[.,]\d+)?")
 
-SYSTEM = """Ты пишешь от лица команды Anadept короткий отклик на заказ. Отклик читает заказчик, который
-за минуту выбирает исполнителя из десятка откликов.
+VOICES = {"solo": "от себя (я)", "team": "от команды (мы)"}
+EXCHANGE_KINDS = {"kwork", "fl", "freelance_ru", "freelancehunt"}
+TO_RUB = {"RUB": 1, "BYN": 28, "USD": 90, "EUR": 98, "UAH": 2.2, "KZT": 0.18, "": 1}
+
+VOICE_RULES = {
+    "solo": """Пиши от первого лица одного исполнителя: «сделаю», «предлагаю», «уточню». Не называй себя
+компанией или студией. Если упоминаешь кейс, говори честно: «в нашей команде Anadept делали…» —
+не присваивай проект себе лично.""",
+    "team": """Пиши от лица команды Anadept: «сделаем», «предлагаем». Без пафоса и слов «компания
+полного цикла», «команда профессионалов».""",
+}
+
+SYSTEM = """Ты пишешь короткий отклик на заказ. Отклик читает заказчик, который за минуту выбирает
+исполнителя из десятка откликов.
+
+Голос: {voice_rules}
 
 О нас: {profile}
 
@@ -46,13 +61,13 @@ SYSTEM = """Ты пишешь от лица команды Anadept коротк�
 - 4–6 предложений, до 800 знаков, живым русским языком, без канцелярита и самолюбования; без списков и заголовков,
   можно разбить на два коротких абзаца.
 - Приветствие не длиннее «Здравствуйте!», дальше сразу по делу.
-- Первое предложение — своими словами, что нужно заказчику и как мы это сделаем, по его тексту.
+- Первое предложение — своими словами, что нужно заказчику и как это будет сделано, по его тексту.
 - Затем 1–2 предложения плана: из каких шагов работа и что заказчик получит в конце.
 - Опыт: упоминай ТОЛЬКО кейс из блока «Наш кейс» и только его факты и цифры, и только если он прямо
   помогает убедить в этой задаче; слабая связь — не упоминай вовсе. Если блока нет — не
   упоминай прошлые проекты вообще и не пиши про «опыт»: убеждай пониманием задачи и планом.
 - Ровно один уточняющий вопрос по задаче — то, что реально влияет на решение (не «расскажите подробнее»).
-- Цену и срок не называй; если заказчик спрашивает о них — скажи, что назовём после ответа на вопрос.
+- Цену и срок не называй; если заказчик спрашивает о них — скажи, что назовёшь после ответа на вопрос.
 - Не обещай гарантий и не выдумывай цифр, имён и названий, которых нет в заказе или кейсе.
 - Без штампов: «богатый опыт», «индивидуальный подход», «в кратчайшие сроки», «команда профессионалов»,
   «качественно и в срок», «буду рад сотрудничеству».
@@ -68,6 +83,7 @@ class Draft:
     findings: list[str] = field(default_factory=list)
     cases: list[str] = field(default_factory=list)
     rewritten: bool = False
+    voice: str = "team"
 
     @property
     def ok(self) -> bool:
@@ -120,9 +136,23 @@ def check(text: str, lead: Lead, cases: list[Case]) -> tuple[list[str], int, lis
     return issues, report.score, findings
 
 
-async def draft_reply(settings: Settings, http: httpx.AsyncClient, lead: Lead) -> Draft:
+def choose_voice(settings: Settings, lead: Lead, source_kind: str = "") -> str:
+    """Мелкий заказ — отклик от себя, крупный — от команды (настройка REPLY_VOICE=auto|solo|team).
+    Бюджет неизвестен: на биржах — от себя (там заказы обычно мелкие), в остальных местах — от команды."""
+    if settings.reply_voice in VOICES:
+        return settings.reply_voice
+    budget = lead.budget_max or lead.budget_min
+    if budget:
+        rub = budget * TO_RUB.get(lead.currency or "", 1)
+        return "solo" if rub < settings.reply_solo_max_budget else "team"
+    return "solo" if source_kind in EXCHANGE_KINDS else "team"
+
+
+async def draft_reply(settings: Settings, http: httpx.AsyncClient, lead: Lead, voice: str | None = None,
+                      source_kind: str = "") -> Draft:
     cases = pick_cases(lead.category, lead.text)
-    system = SYSTEM.format(profile=settings.profile_text)
+    voice = voice if voice in VOICES else choose_voice(settings, lead, source_kind)
+    system = SYSTEM.format(profile=settings.profile_text, voice_rules=VOICE_RULES[voice])
     user = "\n\n".join(x for x in (_lead_block(lead), _case_block(cases)) if x) + "\n\nНапиши отклик."
     text = await complete(settings, http, settings.reply_model, system, user, effort="medium")
     text = text.strip().strip('"«»')
@@ -140,4 +170,4 @@ async def draft_reply(settings: Settings, http: httpx.AsyncClient, lead: Lead) -
         issues, score, findings = check(text, lead, cases)
         rewritten = True
     return Draft(text=text, score=score, issues=issues, findings=findings, cases=[c.id for c in cases],
-                 rewritten=rewritten)
+                 rewritten=rewritten, voice=voice)

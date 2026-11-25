@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     llm_fallbacks: bool = True  # только для provider=anthropic
     # модель для черновиков откликов (вызывается по кнопке, поэтому можно сильнее и дороже)
     reply_model: str = "anthropic/claude-opus-5.5"  # для provider=anthropic: claude-opus-5-5
+    reply_voice: str = "auto"  # auto | solo (от себя) | team (от команды)
+    reply_solo_max_budget: int = 30000  # в рублях: дешевле — отклик от себя, дороже — от команды
+    # черновик готовится сразу после уведомления, если скор не ниже порога (0 — выключено)
+    auto_draft_min_score: int = 70
     llm_daily_limit: int = 1500  # не больше стольких вызовов классификатора в сутки
 
     # --- отбор ---
@@ -47,8 +51,8 @@ class Settings(BaseSettings):
     public_url: str = ""  # адрес панели для ссылок в уведомлениях, например https://radar.example.com
 
     # --- расписание (секунды) ---
-    poll_telegram: int = 300
-    poll_exchanges: int = 600
+    poll_telegram: int = 120
+    poll_exchanges: int = 180
     poll_vk: int = 900
 
     # --- профиль исполнителя: от него зависят фильтр и оценки ---

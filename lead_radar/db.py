@@ -146,6 +146,7 @@ class Reply(Base):
     findings: Mapped[list] = mapped_column(JSON, default=list)
     cases: Mapped[list] = mapped_column(JSON, default=list)
     model: Mapped[str] = mapped_column(String(64), default="")
+    voice: Mapped[str] = mapped_column(String(8), default="team")
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

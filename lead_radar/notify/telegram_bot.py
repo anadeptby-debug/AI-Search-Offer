@@ -79,10 +79,10 @@ class TelegramBot:
     def enabled(self) -> bool:
         return bool(self.settings.bot_token and self.settings.notify_chat_id)
 
-    async def notify(self, lead: Lead, source: Source) -> None:
+    async def notify(self, lead: Lead, source: Source) -> int | None:
         if not self.enabled:
-            return
-        await self._call(
+            return None
+        msg = await self._call(
             "sendMessage",
             chat_id=self.settings.notify_chat_id,
             text=render_card(lead, source, self.settings.public_url.rstrip("/")),
@@ -90,6 +90,14 @@ class TelegramBot:
             link_preview_options={"is_disabled": True},
             reply_markup=keyboard(lead),
         )
+        return msg.get("message_id")
+
+    def schedule_draft(self, lead_id: int, reply_to: int | None = None) -> None:
+        """Черновик в фоне: уведомление уже ушло, черновик придёт ответом на него через 15–40 секунд."""
+        task = asyncio.create_task(self._send_draft(lead_id, reply_to))
+        self._tasks = getattr(self, "_tasks", set())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def send_text(self, text: str) -> None:
         if self.enabled:
@@ -122,21 +130,22 @@ class TelegramBot:
                     session.add(kv)
                     await session.commit()
 
-    async def _send_draft(self, lead_id: int) -> None:
+    async def _send_draft(self, lead_id: int, reply_to: int | None = None) -> None:
         from ..db import Reply
-        from ..replies import draft_reply
+        from ..replies import VOICES, draft_reply
 
         async with self.sessionmaker() as session:
             lead = await session.get(Lead, lead_id)
             if lead is None:
                 return
+            source = await session.get(Source, lead.first_source_id) if lead.first_source_id else None
             try:
-                d = await draft_reply(self.settings, self.client, lead)
+                d = await draft_reply(self.settings, self.client, lead, source_kind=source.kind if source else "")
             except Exception as exc:
                 await self.send_text(f"Не получилось подготовить черновик: {exc}")
                 return
             session.add(Reply(lead_id=lead_id, draft=d.text, final=d.text, score=d.score, issues=d.issues,
-                              findings=d.findings, cases=d.cases, model=self.settings.reply_model))
+                              findings=d.findings, cases=d.cases, model=self.settings.reply_model, voice=d.voice))
             await session.commit()
         notes = ""
         if d.issues:
@@ -144,12 +153,14 @@ class TelegramBot:
         link = ""
         if self.settings.public_url:
             link = f'\n\n<a href="{html.escape(self.settings.public_url.rstrip("/"))}/leads/{lead_id}#reply">Править в панели</a>'
-        await self._call(
-            "sendMessage", chat_id=self.settings.notify_chat_id, parse_mode="HTML",
-            link_preview_options={"is_disabled": True},
-            text=f"✍️ Черновик к заказу №{lead_id} (читаемость {d.score}/100):\n\n<code>{html.escape(d.text)}</code>"
-                 f"{html.escape(notes)}{link}",
+        payload = dict(
+            chat_id=self.settings.notify_chat_id, parse_mode="HTML", link_preview_options={"is_disabled": True},
+            text=f"✍️ Черновик {VOICES[d.voice]}, читаемость {d.score}/100. Нажмите на текст, чтобы скопировать:"
+                 f"\n\n<code>{html.escape(d.text)}</code>{html.escape(notes)}{link}",
         )
+        if reply_to:
+            payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+        await self._call("sendMessage", **payload)
 
     async def _handle_callback(self, cq: dict) -> None:
         # Принимаем нажатия только из своего чата
@@ -161,10 +172,7 @@ class TelegramBot:
         if kind == "d" and lead_id.isdigit():
             await self._call("answerCallbackQuery", callback_query_id=cq["id"], text="Готовлю черновик…")
             # генерация занимает до минуты — не держим опрос кнопок
-            task = asyncio.create_task(self._send_draft(int(lead_id)))
-            self._tasks = getattr(self, "_tasks", set())
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self.schedule_draft(int(lead_id), (cq.get("message") or {}).get("message_id"))
             return
         answer = "Готово"
         async with self.sessionmaker() as session:

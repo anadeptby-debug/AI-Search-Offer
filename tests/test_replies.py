@@ -57,3 +57,33 @@ async def test_draft_rewrites_once(monkeypatch):
     d = await replies.draft_reply(Settings(), None, lead())
     assert d.rewritten and d.ok and len(calls) == 2
     assert "вопросов 2" in calls[1]  # замечания проверки переданы в переделку
+
+
+def test_choose_voice():
+    s = Settings()
+    small, big = lead(), lead()
+    small.budget_min = small.budget_max = 8000
+    big.budget_min = big.budget_max = 120000
+    assert replies.choose_voice(s, small) == "solo"
+    assert replies.choose_voice(s, big) == "team"
+    byn = lead()
+    byn.budget_min = byn.budget_max = 2000
+    byn.currency = "BYN"  # ≈ 56 000 ₽
+    assert replies.choose_voice(s, byn) == "team"
+    unknown = lead()
+    unknown.budget_min = unknown.budget_max = None
+    assert replies.choose_voice(s, unknown, "kwork") == "solo"
+    assert replies.choose_voice(s, unknown, "telegram") == "team"
+    assert replies.choose_voice(Settings(reply_voice="team"), small) == "team"
+
+
+async def test_voice_reaches_prompt(monkeypatch):
+    systems = []
+
+    async def fake_complete(settings, http, model, system, user, **kw):
+        systems.append(system)
+        return GOOD
+
+    monkeypatch.setattr(replies, "complete", fake_complete)
+    d = await replies.draft_reply(Settings(), None, lead(), voice="solo")
+    assert d.voice == "solo" and "первого лица одного исполнителя" in systems[0]
