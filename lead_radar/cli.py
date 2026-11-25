@@ -6,6 +6,7 @@
   lead-radar check      — один проход по всем активным источникам с отчётом (без уведомлений)
   lead-radar eval FILE  — проверка фильтра и модели на размеченном наборе
   lead-radar discover   — поиск новых Telegram-каналов и групп (попадут в панель кандидатами)
+  lead-radar miniapp-export DIR — Mini App с портфолио как статические файлы (Cloudflare Pages, GitHub Pages)
 """
 
 import argparse
@@ -90,6 +91,8 @@ def main() -> None:
     sub.add_parser("seed")
     sub.add_parser("check")
     sub.add_parser("discover")
+    mx = sub.add_parser("miniapp-export")
+    mx.add_argument("dir")
     ev = sub.add_parser("eval")
     ev.add_argument("file")
     ev.add_argument("--no-llm", action="store_true", help="только префильтр, без вызовов модели")
@@ -111,6 +114,18 @@ def main() -> None:
         asyncio.run(_seed())
     elif args.cmd == "check":
         asyncio.run(_check())
+    elif args.cmd == "miniapp-export":
+        import json
+        import shutil
+        from pathlib import Path
+
+        from .portfolio import public_portfolio
+
+        out = Path(args.dir)
+        out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(Path(__file__).parent / "web" / "miniapp" / "index.html", out / "index.html")
+        (out / "portfolio.json").write_text(json.dumps(public_portfolio(), ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"Готово: {out}/index.html и portfolio.json — загрузите на любой HTTPS-хостинг")
     elif args.cmd == "discover":
         asyncio.run(_discover())
     elif args.cmd == "eval":

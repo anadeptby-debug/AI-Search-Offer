@@ -63,3 +63,15 @@ def test_rescue_from_rejected(tmp_path):
         await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_miniapp_public(tmp_path):
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path}/m.db", admin_password="pw", secret_key="k")
+    with TestClient(create_app(settings)) as client:
+        r = client.get("/miniapp/")
+        assert r.status_code == 200 and "telegram-web-app.js" in r.text
+        data = client.get("/miniapp/portfolio.json").json()
+        assert data["profile"]["process"] and data["cases"]
+        assert all("keywords" not in c and "categories" not in c for c in data["cases"])
+        assert data["solutions"] and all(c["solo"] for c in data["cases"])
+        assert {c["id"] for c in data["cases"]} == {"lead-radar"}  # проекты команды в личное портфолио не попадают

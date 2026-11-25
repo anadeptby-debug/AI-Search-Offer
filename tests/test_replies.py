@@ -87,3 +87,22 @@ async def test_voice_reaches_prompt(monkeypatch):
     monkeypatch.setattr(replies, "complete", fake_complete)
     d = await replies.draft_reply(Settings(), None, lead(), voice="solo")
     assert d.voice == "solo" and "первого лица одного исполнителя" in systems[0]
+
+
+def test_portfolio_link_only_for_solo():
+    from lead_radar.portfolio import CASES
+
+    s = Settings(portfolio_url="https://t.me/demo_bot/portfolio")
+    assert replies.portfolio_link(s, [CASES[0]], "solo") == f"https://t.me/demo_bot/portfolio?startapp={CASES[0].id}"
+    assert replies.portfolio_link(s, [], "solo") == "https://t.me/demo_bot/portfolio"
+    assert replies.portfolio_link(s, [], "solo", "Нужен парсер Wildberries и Ozon с выгрузкой цен") == \
+        "https://t.me/demo_bot/portfolio?startapp=marketplace-parser"
+    assert replies.portfolio_link(s, [CASES[0]], "team") == ""
+
+
+def test_solo_uses_only_own_projects():
+    from lead_radar.portfolio import pick_cases
+
+    text = "Нужно автоматизировать учёт выработки на производстве в 1С, сканеры штрихкодов"
+    assert pick_cases("integration", text)[0].id == "qr-workshop"
+    assert pick_cases("integration", text, solo_only=True) == []

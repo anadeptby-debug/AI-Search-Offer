@@ -23,7 +23,7 @@ from humanizer_ru.brief import build_brief
 from .config import Settings
 from .db import Lead
 from .llm import complete
-from .portfolio import Case, pick_cases
+from .portfolio import Case, pick_cases, pick_solution
 
 MIN_LEN, MAX_LEN = 250, 900
 MIN_SCORE = 80
@@ -44,8 +44,8 @@ TO_RUB = {"RUB": 1, "BYN": 28, "USD": 90, "EUR": 98, "UAH": 2.2, "KZT": 0.18, ""
 
 VOICE_RULES = {
     "solo": """Пиши от первого лица одного исполнителя: «сделаю», «предлагаю», «уточню». Не называй себя
-компанией или студией. Если упоминаешь кейс, говори честно: «в нашей команде Anadept делали…» —
-не присваивай проект себе лично.""",
+компанией или студией и не упоминай команду. Опыт — только из блока «Наш кейс» (это твои собственные
+проекты); если блока нет, не упоминай прошлые проекты.""",
     "team": """Пиши от лица команды Anadept: «сделаем», «предлагаем». Без пафоса и слов «компания
 полного цикла», «команда профессионалов».""",
 }
@@ -71,7 +71,7 @@ SYSTEM = """Ты пишешь короткий отклик на заказ. О�
 - Не обещай гарантий и не выдумывай цифр, имён и названий, которых нет в заказе или кейсе.
 - Без штампов: «богатый опыт», «индивидуальный подход», «в кратчайшие сроки», «команда профессионалов»,
   «качественно и в срок», «буду рад сотрудничеству».
-- Ссылку на кейс добавь одну, в конце, только если блок «Наш кейс» есть и в нём есть ссылка.
+- {link_rule}
 - В ответе только текст отклика, без кавычек и пояснений."""
 
 
@@ -107,7 +107,7 @@ def _lead_block(lead: Lead) -> str:
     return f"Заказ:\n{lead.text[:6000]}{budget}{deadline}"
 
 
-def check(text: str, lead: Lead, cases: list[Case]) -> tuple[list[str], int, list[str]]:
+def check(text: str, lead: Lead, cases: list[Case], extra_allowed: str = "") -> tuple[list[str], int, list[str]]:
     """Проверка без модели. Возвращает (замечания, оценка линтера, находки линтера)."""
     issues = []
     if len(text) < MIN_LEN:
@@ -121,7 +121,7 @@ def check(text: str, lead: Lead, cases: list[Case]) -> tuple[list[str], int, lis
     for phrase in BANNED:
         if phrase in low:
             issues.append(f"штамп «{phrase}»")
-    allowed = f"{lead.text} {lead.deadline} {lead.budget_min} {lead.budget_max} " + " ".join(c.summary + " " + " ".join(c.facts) + " " + c.url for c in cases)
+    allowed = f"{lead.text} {lead.deadline} {lead.budget_min} {lead.budget_max} {extra_allowed} " + " ".join(c.summary + " " + " ".join(c.facts) + " " + c.url for c in cases)
     allowed_digits = {re.sub(r"\D", "", n) for n in NUMBER.findall(allowed)}
     for n in NUMBER.findall(text):
         digits = re.sub(r"\D", "", n)
@@ -134,6 +134,17 @@ def check(text: str, lead: Lead, cases: list[Case]) -> tuple[list[str], int, lis
     if report.errors:
         issues.append("линтер нашёл артефакты чат-бота")
     return issues, report.score, findings
+
+
+def portfolio_link(settings: Settings, cases: list[Case], voice: str, text: str = "") -> str:
+    """Отклик «от себя» ведёт в Mini App с портфолио: на свой проект, иначе на подходящее решение."""
+    if voice != "solo" or not settings.portfolio_url:
+        return ""
+    base = settings.portfolio_url.rstrip("/")
+    if cases:
+        return f"{base}?startapp={cases[0].id}"
+    solution = pick_solution(text) if text else None
+    return f"{base}?startapp={solution['id']}" if solution else base
 
 
 def choose_voice(settings: Settings, lead: Lead, source_kind: str = "") -> str:
@@ -150,13 +161,17 @@ def choose_voice(settings: Settings, lead: Lead, source_kind: str = "") -> str:
 
 async def draft_reply(settings: Settings, http: httpx.AsyncClient, lead: Lead, voice: str | None = None,
                       source_kind: str = "") -> Draft:
-    cases = pick_cases(lead.category, lead.text)
     voice = voice if voice in VOICES else choose_voice(settings, lead, source_kind)
-    system = SYSTEM.format(profile=settings.profile_text, voice_rules=VOICE_RULES[voice])
+    # «От себя» — только свои проекты; проекты команды — только в откликах от команды
+    cases = pick_cases(lead.category, lead.text, solo_only=(voice == "solo"))
+    link = portfolio_link(settings, cases, voice, lead.text)
+    link_rule = (f"В конце добавь ссылку на портфолио одной строкой: «Портфолио: {link}»." if link
+                 else "Ссылку на кейс добавь одну, в конце, только если блок «Наш кейс» есть и в нём есть ссылка.")
+    system = SYSTEM.format(profile=settings.profile_text, voice_rules=VOICE_RULES[voice], link_rule=link_rule)
     user = "\n\n".join(x for x in (_lead_block(lead), _case_block(cases)) if x) + "\n\nНапиши отклик."
     text = await complete(settings, http, settings.reply_model, system, user, effort="medium")
     text = text.strip().strip('"«»')
-    issues, score, findings = check(text, lead, cases)
+    issues, score, findings = check(text, lead, cases, extra_allowed=link)
     rewritten = False
     if issues or score < MIN_SCORE:
         report = lint_text(text, genre="letter")
@@ -167,7 +182,7 @@ async def draft_reply(settings: Settings, http: httpx.AsyncClient, lead: Lead, v
                f"{user}\n\nВерни ТОЛЬКО исправленный текст отклика, без раздела «что изменено».")
         text = await complete(settings, http, settings.reply_model, system, fix, effort="medium")
         text = text.split("\n---", 1)[0].strip().strip('"«»')
-        issues, score, findings = check(text, lead, cases)
+        issues, score, findings = check(text, lead, cases, extra_allowed=link)
         rewritten = True
     return Draft(text=text, score=score, issues=issues, findings=findings, cases=[c.id for c in cases],
                  rewritten=rewritten, voice=voice)

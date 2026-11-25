@@ -1,13 +1,18 @@
-"""Что мы реально сделали — единственный источник фактов для откликов.
+"""Портфолио — единственный источник фактов для откликов и для Mini App.
 
-Правило: здесь только настоящие проекты и только настоящие цифры (источник — кейсы
-на anadept.tech). Модель может ссылаться на опыт ТОЛЬКО отсюда. Если подходящего кейса
-нет, отклик опирается на план решения и вопрос заказчику, а не на выдуманный опыт.
-
-Чтобы добавить кейс — допишите его сюда после того, как проект сделан.
+Данные лежат в `portfolio.json`. Правило: только настоящие проекты и проверенные цифры.
+Модель ссылается на опыт ТОЛЬКО отсюда; если подходящего кейса нет, отклик опирается на план
+решения. `kind`: client — проект для клиента, own — свой проект, demo — демо без клиента.
+`solo=true` — проект можно показывать в личном портфолио и в откликах «от себя»; проекты команды
+используются только в откликах от лица команды. `solutions` — предложения по востребованным
+темам (без утверждений о прошлых проектах), на них ведут ссылки из откликов «от себя».
 """
 
+import json
 from dataclasses import dataclass, field
+from pathlib import Path
+
+DATA_PATH = Path(__file__).with_name("portfolio.json")
 
 
 @dataclass(frozen=True)
@@ -20,80 +25,53 @@ class Case:
     categories: set[str]       # категории классификатора, к которым кейс подходит
     keywords: list[str] = field(default_factory=list)
     url: str = ""
+    kind: str = "client"
+    solo: bool = False
 
 
-CASES: list[Case] = [
-    Case(
-        id="qr-workshop",
-        title="Учёт выработки по QR-коду прямо в 1С",
-        summary=("Производство дверей, 800+ сотрудников, 3 базы 1С. Рабочий сканирует бейдж и QR-код "
-                 "листа заказа на промышленном сканере, мастер подтверждает данные одним кликом, "
-                 "выработка сразу попадает в 1С."),
-        facts=[
-            "мастер больше не тратит около 3 часов в день на ручной ввод выработки",
-            "около 790 часов в год экономит каждый мастер",
-            "867 сотрудников подключены к учёту",
-            "справочник групп рабочих очищен: 106 → 45 актуальных",
-            "приложение для сканера на Android: 7 экранов, работа в перчатках",
-        ],
-        stack="1С (УПП, бухгалтерия, ЗУП), HTTP-сервис 1С, React-приложение для Android-сканеров",
-        categories={"integration", "automation", "app", "analytics"},
-        keywords=["1с", "1c", "производств", "учёт", "учет", "склад", "qr", "штрихкод", "сканер",
-                  "тсд", "мобильн", "android", "выработк", "цех"],
-        url="https://anadept.tech/cases/qr-workshop/",
-    ),
-    Case(
-        id="piecework-payroll",
-        title="Расчёт сдельной зарплаты по фактической выработке",
-        summary=("Тот же клиент: деньги за каждую операцию из бухгалтерии автоматически делятся между "
-                 "теми, кто её выполнил по данным сканера; ведомость загружается в ЗУП."),
-        facts=[
-            "закрытие зарплаты стало быстрее на неделю",
-            "расчёт по всем бригадам — около часа вместо нескольких дней",
-            "итог совпадает с бухгалтерией до копейки, ручная подгонка не нужна",
-            "до старта проверили сопоставление на данных за 4 месяца — совпадение 100%",
-        ],
-        stack="1С (бухгалтерия, ЗУП), обработка данных по расписанию",
-        categories={"integration", "automation", "analytics"},
-        keywords=["1с", "1c", "зарплат", "зуп", "сдельн", "бухгалтер", "отчёт", "отчет", "excel",
-                  "таблиц", "расчёт", "расчет", "сверк"],
-        url="https://anadept.tech/cases/piecework-payroll/",
-    ),
-    Case(
-        id="anadept-site",
-        title="Сайт компании с ИИ-консультантом и заявками в Telegram",
-        summary=("Двуязычный сайт на Astro на Cloudflare: ИИ-консультант отвечает по материалам сайта, "
-                 "форма заявки с защитой от ботов и лимитами отправляет заявки в Telegram."),
-        facts=["сайт и серверная часть работают на Cloudflare Workers", "ИИ-чат отвечает по материалам сайта"],
-        stack="Astro, Cloudflare Workers, Telegram Bot API, LLM",
-        categories={"website", "ai", "chatbot", "integration"},
-        keywords=["консультант", "ассистент", "ии-чат", "чат на сайт", "база знаний", "по документ",
-                  "по материалам", "faq", "отвечает на вопрос", "ответы на вопрос", "заявки с сайта",
-                  "форма заявки", "cloudflare"],
-        url="https://anadept.tech/",
-    ),
-    Case(
-        id="lead-radar",
-        title="Lead Radar: поиск заказов с ИИ-отбором",
-        summary=("Собирает публикации из Telegram-каналов и чатов, ВКонтакте и фриланс-бирж, отсеивает "
-                 "мусор через LLM, склеивает дубли и присылает подходящие в Telegram-бот с кнопками; "
-                 "веб-панель со статусами и статистикой."),
-        facts=["источники: Telegram, ВКонтакте, FL.ru, Kwork, Freelance.ru",
-               "классификация LLM со строгой JSON-схемой ответа"],
-        stack="Python, Telethon, FastAPI, PostgreSQL, Claude через OpenRouter",
-        categories={"parsing", "chatbot", "ai", "ai_agent", "automation"},
-        keywords=["парс", "мониторинг", "сбор данных", "сбор публикац", "telegram-канал", "телеграм-канал",
-                  "каналов", "классифик", "фильтр", "лид", "заявок из", "агрегатор", "уведомлен"],
-    ),
-]
+def load(path: Path = DATA_PATH) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
-def pick_cases(category: str, text: str, limit: int = 1) -> list[Case]:
+def _cases(data: dict) -> list[Case]:
+    return [
+        Case(id=c["id"], title=c["title"], summary=c["summary"], facts=c.get("facts", []), stack=c.get("stack", ""),
+             categories=set(c.get("categories", [])), keywords=c.get("keywords", []), url=c.get("url", ""),
+             kind=c.get("kind", "client"), solo=bool(c.get("solo", False)))
+        for c in data.get("cases", [])
+    ]
+
+
+CASES: list[Case] = _cases(load())
+SOLUTIONS: list[dict] = load().get("solutions", [])
+
+# Служебные поля для подбора кейса — в открытое портфолио не отдаём
+_PRIVATE = {"keywords", "categories"}
+
+
+def public_portfolio() -> dict:
+    data = load()
+    return {"profile": data["profile"],
+            "cases": [{k: v for k, v in c.items() if k not in _PRIVATE} for c in data["cases"] if c.get("solo")],
+            "solutions": [{k: v for k, v in s.items() if k not in _PRIVATE} for s in data.get("solutions", [])]}
+
+
+def pick_solution(text: str) -> dict | None:
+    """Решение из портфолио, ближайшее к заказу (для ссылки в отклике «от себя»)."""
+    low = text.lower()
+    best = max(((sum(1 for k in s.get("keywords", []) if k in low), s) for s in SOLUTIONS),
+               key=lambda x: x[0], default=(0, None))
+    return best[1] if best[0] >= 2 else None
+
+
+def pick_cases(category: str, text: str, limit: int = 1, solo_only: bool = False) -> list[Case]:
     """Подходящие кейсы: нужно хотя бы два совпадения по ключевым словам, категория — бонус.
     Лучше отклик без кейса, чем с кейсом не к месту («мобильная игра» ≠ приложение для сканера в 1С)."""
     low = text.lower()
     scored = []
     for case in CASES:
+        if solo_only and not case.solo:
+            continue
         hits = sum(1 for k in case.keywords if k in low)
         if hits >= 2:
             scored.append((hits + (2 if category in case.categories else 0), case))

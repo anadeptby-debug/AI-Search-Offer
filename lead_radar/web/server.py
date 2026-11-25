@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import selectinload
@@ -33,7 +33,7 @@ from ..pipeline.prefilter import match as word_match
 from ..pipeline.process import _PREFILTER_TO_CATEGORY
 from ..pipeline.scoring import score as calc_score
 from ..collectors.base import http_client
-from ..portfolio import CASES
+from ..portfolio import CASES, public_portfolio
 from ..reasons import GROUPS, NOT_REJECTED, reason_label
 from ..replies import draft_reply
 
@@ -99,6 +99,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if "csrf" not in request.session:
             request.session["csrf"] = secrets.token_urlsafe(16)
         return TEMPLATES.TemplateResponse(request, name, {"csrf": request.session.get("csrf"), **ctx})
+
+    # ---------- Mini App с портфолио (открыто, без пароля) ----------
+
+    miniapp_dir = Path(__file__).parent / "miniapp"
+
+    @app.get("/miniapp")
+    async def miniapp_redirect():
+        return RedirectResponse("/miniapp/", status_code=307)
+
+    @app.get("/miniapp/")
+    async def miniapp_index():
+        return FileResponse(miniapp_dir / "index.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/miniapp/portfolio.json")
+    async def miniapp_data():
+        return JSONResponse(public_portfolio(), headers={"Cache-Control": "no-cache"})
 
     # ---------- вход ----------
 
