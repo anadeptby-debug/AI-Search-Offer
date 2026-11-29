@@ -23,15 +23,22 @@
       <span>Голос: {{ VOICES.get(reply.voice, reply.voice) }}</span>
       {% if reply.cases %}{% for cid in reply.cases %}<span>Кейс: {% if case_titles[cid][1] %}<a href="{{ case_titles[cid][1] }}" target="_blank" rel="noopener">{{ case_titles[cid][0] }}</a>{% else %}{{ case_titles[cid][0] }}{% endif %}</span>{% endfor %}
       {% else %}<span>Подходящего кейса нет: отклик опирается на план решения</span>{% endif %}
-      {% if reply.sent_at %}<span>Отправлен {{ reply.sent_at|ago }}</span>{% endif %}
+      {% if reply.send_status == "queued" %}<span>Отправляется @{{ reply.contact }}… обновите страницу через минуту</span>
+      {% elif reply.sent_at %}<span>Отправлен {{ reply.sent_at|ago }}{% if reply.send_status == "sent" %} @{{ reply.contact }}{% endif %}</span>{% endif %}
+      {% if not reply.contact %}<span>Контакта в Telegram нет — отправьте вручную</span>{% endif %}
     </p>
+    {% if reply.send_status == "failed" %}<div class="err">Не отправлено: {{ reply.send_error }}</div>{% endif %}
     {% if reply.issues %}<div class="err">Проверьте перед отправкой:<ul>{% for i in reply.issues %}<li>{{ i }}</li>{% endfor %}</ul></div>{% endif %}
     {% if reply.findings %}<details><summary class="muted">Замечания Humanizer_RU ({{ reply.findings|length }})</summary><ul>{% for f in reply.findings %}<li class="muted">{{ f }}</li>{% endfor %}</ul></details>{% endif %}
     <p class="actions" style="flex-wrap:wrap">
       <button type="submit" name="action" value="save">Сохранить</button>
       <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('reply-text').value).then(()=>{this.textContent='Скопировано'})">Скопировать</button>
       {% if lead.url %}<a href="{{ lead.url }}" target="_blank" rel="noopener" style="align-self:center">Открыть заказ</a>{% endif %}
-      <button type="submit" name="action" value="sent">Отправил</button>
+      {% if reply.contact and reply.send_status != "sent" %}
+      <button class="primary" type="submit" name="action" value="send"
+        onclick="return confirm('Отправить этот текст @{{ reply.contact }} в Telegram с вашего аккаунта?')">Отправить @{{ reply.contact }}</button>
+      {% endif %}
+      <button type="submit" name="action" value="sent">Отправил вручную</button>
     </p>
   </form>
   {% endif %}

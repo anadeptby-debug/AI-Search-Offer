@@ -186,8 +186,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             from urllib.parse import quote
             return RedirectResponse(f"/leads/{lead_id}?error={quote(str(exc)[:200])}#reply", status_code=303)
+        from ..outreach import contact_for_lead
+
         session.add(Reply(lead_id=lead_id, draft=d.text, final=d.text, score=d.score, issues=d.issues,
-                          findings=d.findings, cases=d.cases, model=settings.reply_model, voice=d.voice))
+                          findings=d.findings, cases=d.cases, model=settings.reply_model, voice=d.voice,
+                          contact=await contact_for_lead(session, lead)))
         await session.commit()
         return RedirectResponse(f"/leads/{lead_id}#reply", status_code=303)
 
@@ -198,7 +201,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         reply = await session.get(Reply, reply_id)
         if reply is None:
             raise HTTPException(404)
-        reply.final = final
+        if reply.send_status != "sent":
+            reply.final = final
+        if action == "send" and reply.contact and reply.send_status != "sent":
+            # Отправит процесс радара (у него сессия Telegram), обычно в течение 10–20 секунд
+            reply.send_status, reply.send_error = "queued", ""
         if action == "sent":
             reply.sent_at = datetime.now(UTC)
             lead = await session.get(Lead, reply.lead_id)

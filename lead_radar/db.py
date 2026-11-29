@@ -147,6 +147,11 @@ class Reply(Base):
     cases: Mapped[list] = mapped_column(JSON, default=list)
     model: Mapped[str] = mapped_column(String(64), default="")
     voice: Mapped[str] = mapped_column(String(8), default="team")
+    # Отправка заказчику в Telegram по кнопке: кому, статус ("" / queued / sent / failed), ошибка
+    contact: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    send_status: Mapped[str] = mapped_column(String(16), default="", server_default="", index=True)
+    send_error: Mapped[str] = mapped_column(Text, default="", server_default="")
+    bot_message_id: Mapped[int | None] = mapped_column(Integer)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -184,6 +189,27 @@ def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker:
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
+def _add_missing_columns(sync_conn) -> None:
+    """Простая миграция: новые колонки моделей добавляются в уже существующие таблицы.
+    Колонки должны допускать NULL или иметь server_default."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(sync_conn)
+    for table in Base.metadata.sorted_tables:
+        if not insp.has_table(table.name):
+            continue
+        existing = {c["name"] for c in insp.get_columns(table.name)}
+        for col in table.columns:
+            if col.name in existing:
+                continue
+            ddl_type = col.type.compile(dialect=sync_conn.dialect)
+            default = ""
+            if col.server_default is not None:
+                default = f" DEFAULT '{col.server_default.arg}'"
+            sync_conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl_type}{default}'))
+
+
 async def create_schema(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_add_missing_columns)

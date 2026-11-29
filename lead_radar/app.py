@@ -190,6 +190,12 @@ async def _discover_loop(app: App, interval: int = 24 * 3600) -> None:
         await asyncio.sleep(interval)
 
 
+async def _send_loop(app: App) -> None:
+    from .outreach import send_loop
+
+    await send_loop(app)
+
+
 async def run_forever(settings: Settings) -> None:
     app = await build_app(settings)
     await seed_sources(app.sessionmaker)
@@ -199,6 +205,7 @@ async def run_forever(settings: Settings) -> None:
         _loop(app, "vk", {"vk"}, settings.poll_vk),
         app.bot.poll_updates_forever(),
         _discover_loop(app),
+        _send_loop(app),
     ]
     try:
         await asyncio.gather(*tasks)

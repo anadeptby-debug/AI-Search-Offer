@@ -6,6 +6,7 @@ import logging
 from datetime import UTC, datetime
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ..config import Settings
@@ -61,6 +62,10 @@ def keyboard(lead: Lead) -> dict:
     return {"inline_keyboard": rows}
 
 
+def send_keyboard(reply_id: int, contact: str) -> dict:
+    return {"inline_keyboard": [[{"text": f"📨 Отправить @{contact}", "callback_data": f"x:{reply_id}:"}]]}
+
+
 class TelegramBot:
     def __init__(self, settings: Settings, client: httpx.AsyncClient, sessionmaker: async_sessionmaker):
         self.settings = settings
@@ -113,7 +118,7 @@ class TelegramBot:
         while True:
             try:
                 updates = await self._call("getUpdates", offset=offset, timeout=50,
-                                           allowed_updates=["callback_query"])
+                                           allowed_updates=["callback_query", "message"])
             except Exception:
                 log.warning("getUpdates не удался, повтор через минуту", exc_info=True)
                 await asyncio.sleep(60)
@@ -123,6 +128,8 @@ class TelegramBot:
                 cq = upd.get("callback_query")
                 if cq:
                     await self._handle_callback(cq)
+                elif upd.get("message"):
+                    await self._handle_message(upd["message"])
             if updates:
                 async with self.sessionmaker() as session:
                     kv = await session.get(KV, "bot_offset") or KV(key="bot_offset")
@@ -144,23 +151,101 @@ class TelegramBot:
             except Exception as exc:
                 await self.send_text(f"Не получилось подготовить черновик: {exc}")
                 return
-            session.add(Reply(lead_id=lead_id, draft=d.text, final=d.text, score=d.score, issues=d.issues,
-                              findings=d.findings, cases=d.cases, model=self.settings.reply_model, voice=d.voice))
+            from ..outreach import contact_for_lead
+
+            contact = await contact_for_lead(session, lead)
+            reply = Reply(lead_id=lead_id, draft=d.text, final=d.text, score=d.score, issues=d.issues,
+                          findings=d.findings, cases=d.cases, model=self.settings.reply_model, voice=d.voice,
+                          contact=contact)
+            session.add(reply)
             await session.commit()
+            reply_id = reply.id
         notes = ""
         if d.issues:
             notes = "\n\n⚠️ Проверьте: " + "; ".join(d.issues)
         link = ""
         if self.settings.public_url:
             link = f'\n\n<a href="{html.escape(self.settings.public_url.rstrip("/"))}/leads/{lead_id}#reply">Править в панели</a>'
+        how = (f"\n\nПоправить текст: ответьте на это сообщение исправленным вариантом."
+               if contact else "\n\nКонтакта в Telegram у заказа нет — отправьте отклик вручную.")
         payload = dict(
             chat_id=self.settings.notify_chat_id, parse_mode="HTML", link_preview_options={"is_disabled": True},
             text=f"✍️ Черновик {VOICES[d.voice]}, читаемость {d.score}/100. Нажмите на текст, чтобы скопировать:"
-                 f"\n\n<code>{html.escape(d.text)}</code>{html.escape(notes)}{link}",
+                 f"\n\n<code>{html.escape(d.text)}</code>{html.escape(notes)}{html.escape(how)}{link}",
         )
+        if contact:
+            payload["reply_markup"] = send_keyboard(reply_id, contact)
         if reply_to:
             payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+        msg = await self._call("sendMessage", **payload)
+        async with self.sessionmaker() as session:
+            saved = await session.get(Reply, reply_id)
+            saved.bot_message_id = msg.get("message_id")
+            await session.commit()
+
+    async def report_send(self, reply, ok: bool, message: str) -> None:
+        """Итог отправки — ответом на сообщение с черновиком."""
+        if not self.enabled:
+            return
+        payload = dict(chat_id=self.settings.notify_chat_id, text=("📨 " if ok else "⚠️ Не отправлено: ") + message)
+        if reply.bot_message_id:
+            payload["reply_parameters"] = {"message_id": reply.bot_message_id, "allow_sending_without_reply": True}
         await self._call("sendMessage", **payload)
+
+    async def _handle_message(self, msg: dict) -> None:
+        """Ответ владельца на сообщение с черновиком — новый текст отклика."""
+        from ..db import Reply
+
+        if (msg.get("chat") or {}).get("id") != self.settings.notify_chat_id:
+            return
+        target = (msg.get("reply_to_message") or {}).get("message_id")
+        text = (msg.get("text") or "").strip()
+        if not target or not text:
+            return
+        async with self.sessionmaker() as session:
+            reply = await session.scalar(select(Reply).where(Reply.bot_message_id == target))
+            if reply is None:
+                return
+            if reply.send_status == "sent":
+                answer = "Этот отклик уже отправлен."
+            else:
+                reply.final = text
+                if reply.send_status == "failed":
+                    reply.send_status = ""
+                await session.commit()
+                answer = ("Текст отклика обновлён. Нажмите «Отправить» под черновиком."
+                          if reply.contact else "Текст отклика обновлён.")
+        await self._call("sendMessage", chat_id=self.settings.notify_chat_id, text=answer,
+                         reply_parameters={"message_id": msg["message_id"]})
+
+    async def _handle_send_button(self, cq: dict, kind: str, reply_id: int) -> None:
+        """x — «Отправить» (спросить подтверждение), y — «Да», n — «Отмена»."""
+        from ..db import Reply
+
+        message_id = (cq.get("message") or {}).get("message_id")
+        async with self.sessionmaker() as session:
+            reply = await session.get(Reply, reply_id)
+            if reply is None or not reply.contact:
+                await self._call("answerCallbackQuery", callback_query_id=cq["id"], text="Черновик не найден")
+                return
+            if reply.send_status == "sent":
+                await self._call("answerCallbackQuery", callback_query_id=cq["id"], text="Уже отправлено")
+                return
+            if kind == "x":
+                markup = {"inline_keyboard": [
+                    [{"text": f"✅ Да, отправить @{reply.contact}", "callback_data": f"y:{reply_id}:"}],
+                    [{"text": "Отмена", "callback_data": f"n:{reply_id}:"}]]}
+                answer = "Проверьте текст и подтвердите"
+            elif kind == "n":
+                markup, answer = send_keyboard(reply_id, reply.contact), "Отменено"
+            else:
+                reply.send_status, reply.send_error = "queued", ""
+                await session.commit()
+                markup, answer = {"inline_keyboard": []}, "Отправляю…"
+        await self._call("answerCallbackQuery", callback_query_id=cq["id"], text=answer)
+        if message_id:
+            await self._call("editMessageReplyMarkup", chat_id=self.settings.notify_chat_id,
+                             message_id=message_id, reply_markup=markup)
 
     async def _handle_callback(self, cq: dict) -> None:
         # Принимаем нажатия только из своего чата
@@ -169,6 +254,9 @@ class TelegramBot:
             await self._call("answerCallbackQuery", callback_query_id=cq["id"], text="Нет доступа")
             return
         kind, lead_id, value = (cq.get("data") or "::").split(":", 2)
+        if kind in ("x", "y", "n") and lead_id.isdigit():
+            await self._handle_send_button(cq, kind, int(lead_id))  # здесь второе поле — id черновика
+            return
         if kind == "d" and lead_id.isdigit():
             await self._call("answerCallbackQuery", callback_query_id=cq["id"], text="Готовлю черновик…")
             # генерация занимает до минуты — не держим опрос кнопок
