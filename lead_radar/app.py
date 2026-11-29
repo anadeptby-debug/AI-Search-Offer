@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -33,6 +34,7 @@ class App:
     bot: TelegramBot
     collectors: dict[str, Collector]
     telethon: object | None = None
+    session_busy: bool = False
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -63,20 +65,31 @@ async def build_app(settings: Settings, *, with_telethon: bool = True) -> App:
         "telegram": TelegramWebCollector(http),
     }
     telethon_client = None
+    session_busy = False
     if with_telethon and settings.tg_api_id and settings.tg_api_hash:
         from .collectors.telegram_user import TelegramUserCollector, make_client
 
         telethon_client = make_client(settings.tg_session_path, settings.tg_api_id, settings.tg_api_hash)
-        await telethon_client.connect()
-        if await telethon_client.is_user_authorized():
+        try:
+            await telethon_client.connect()
+            authorized = await telethon_client.is_user_authorized()
+        except sqlite3.OperationalError:
+            # Файл сессии держит другой процесс (обычно запущенный радар): работаем без аккаунта
+            log.warning("Сессия Telegram занята другим процессом — группы и закрытые чаты сейчас не читаются, "
+                        "каналы читаются через веб-превью.")
+            telethon_client, authorized = None, False
+            session_busy = True
+        if authorized:
             from .collectors.telegram_hybrid import HybridTelegramCollector
 
             collectors["telegram"] = HybridTelegramCollector(
                 collectors["telegram"], TelegramUserCollector(telethon_client), settings.tg_account_interval)
             log.info("Telegram: каналы — через веб-превью, группы и закрытые чаты — через аккаунт")
-        else:
+        elif not session_busy:
             log.warning("Сессия Telegram не авторизована — выполните `lead-radar login`. Пока читаем веб-превью.")
-    return App(settings, http, sm, pipeline, bot, collectors, telethon_client)
+    app = App(settings, http, sm, pipeline, bot, collectors, telethon_client)
+    app.session_busy = session_busy
+    return app
 
 
 async def seed_sources(sm) -> int:

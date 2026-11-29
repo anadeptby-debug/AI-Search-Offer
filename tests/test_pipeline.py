@@ -140,3 +140,21 @@ async def test_auto_draft_after_commit(env):
     pipe.settings.auto_draft_min_score = 0
     await pipe.process(1, [post("2", "Нужно сделать парсер маркетплейса Wildberries с выгрузкой в Excel, бюджет 20к")])
     assert len(called) == 1
+
+
+async def test_busy_telegram_session_does_not_crash(tmp_path, monkeypatch):
+    import sqlite3
+
+    import lead_radar.collectors.telegram_user as tu
+    from lead_radar.app import build_app
+
+    class LockedClient:
+        async def connect(self):
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(tu, "make_client", lambda *a: LockedClient())
+    s = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path}/b.db", tg_api_id=1, tg_api_hash="x", llm_enabled=False)
+    app = await build_app(s)
+    assert app.session_busy and app.telethon is None
+    assert type(app.collectors["telegram"]).__name__ == "TelegramWebCollector"
+    await app.close()

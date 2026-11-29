@@ -54,6 +54,9 @@ async def _check() -> None:
 
     s = get_settings()
     app = await build_app(s)
+    if app.session_busy:
+        print("Аккаунт Telegram занят запущенным радаром: каналы и биржи проверяю, группы и закрытые чаты — нет.\n"
+              "Чтобы проверить и их: docker compose stop radar → lead-radar check → docker compose start radar.\n")
     app.pipeline.notifier = None  # проверка без уведомлений
     await seed_sources(app.sessionmaker)
     async with app.sessionmaker() as session:
