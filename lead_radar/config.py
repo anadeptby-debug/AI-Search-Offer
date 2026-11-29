@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     tg_api_id: int = 0
     tg_api_hash: str = ""
     tg_session_path: str = "data/reader"
+    # аккаунт один и для чтения, и для откликов: группы через него — не чаще раза в N секунд
+    tg_account_interval: int = 300
 
     # --- Telegram: бот для уведомлений (@BotFather) ---
     bot_token: str = ""

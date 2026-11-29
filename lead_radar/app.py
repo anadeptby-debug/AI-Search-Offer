@@ -69,8 +69,11 @@ async def build_app(settings: Settings, *, with_telethon: bool = True) -> App:
         telethon_client = make_client(settings.tg_session_path, settings.tg_api_id, settings.tg_api_hash)
         await telethon_client.connect()
         if await telethon_client.is_user_authorized():
-            collectors["telegram"] = TelegramUserCollector(telethon_client)
-            log.info("Telegram читается через аккаунт (каналы и чаты)")
+            from .collectors.telegram_hybrid import HybridTelegramCollector
+
+            collectors["telegram"] = HybridTelegramCollector(
+                collectors["telegram"], TelegramUserCollector(telethon_client), settings.tg_account_interval)
+            log.info("Telegram: каналы — через веб-превью, группы и закрытые чаты — через аккаунт")
         else:
             log.warning("Сессия Telegram не авторизована — выполните `lead-radar login`. Пока читаем веб-превью.")
     return App(settings, http, sm, pipeline, bot, collectors, telethon_client)
