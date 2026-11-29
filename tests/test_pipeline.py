@@ -122,8 +122,22 @@ def test_competition_affects_score():
     assert score(**base, responses=0) > score(**base) > score(**base, responses=40)
 
 
+async def test_auto_draft_off_by_default(env):
+    pipe, *_ = env
+
+    async def notifier(lead, source):
+        return 777
+
+    pipe.notifier = notifier
+    called = []
+    pipe.after_notify = lambda lead_id, message_id: called.append(lead_id)
+    await pipe.process(1, [post("1", TEXT)])
+    assert called == []  # по умолчанию черновик только по кнопке
+
+
 async def test_auto_draft_after_commit(env):
     pipe, sm, _, _ = env
+    pipe.settings.auto_draft_min_score = 70
 
     async def notifier(lead, source):
         return 777

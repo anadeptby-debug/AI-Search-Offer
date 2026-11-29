@@ -35,8 +35,8 @@ class Settings(BaseSettings):
     reply_model: str = "anthropic/claude-opus-5.5"  # для provider=anthropic: claude-opus-5-5
     reply_voice: str = "auto"  # auto | solo (от себя) | team (от команды)
     reply_solo_max_budget: int = 30000  # в рублях: дешевле — отклик от себя, дороже — от команды
-    # черновик готовится сразу после уведомления, если скор не ниже порога (0 — выключено)
-    auto_draft_min_score: int = 70
+    # 0 — черновик только по кнопке (по умолчанию); N — готовить сам после уведомления при скоре от N
+    auto_draft_min_score: int = 0
     llm_daily_limit: int = 1500  # не больше стольких вызовов классификатора в сутки
 
     # --- отбор ---
