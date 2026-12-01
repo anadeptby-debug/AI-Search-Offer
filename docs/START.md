@@ -126,7 +126,7 @@ Telegram) до заказа обычно запрещены, за это бло�
 
 ## День 4. Lead Radar на сервере
 
-Подробно — в `README.md`. Коротко:
+Подробно, с командами для чистого сервера — `docs/DEPLOY.md`. Коротко:
 - [ ] [OpenRouter](https://openrouter.ai): аккаунт, пополнить баланс (на старт хватит 5–10 $), создать ключ.
 - [ ] На сервере: `git clone`, `cp .env.example .env`, заполнить: `OPENROUTER_API_KEY`, `BOT_TOKEN`,
       `NOTIFY_CHAT_ID`, `TG_API_ID`, `TG_API_HASH`, `ADMIN_PASSWORD`, `SECRET_KEY` (`openssl rand -hex 32`).
