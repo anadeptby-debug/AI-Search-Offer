@@ -5,10 +5,10 @@ from lead_radar.config import Settings
 from lead_radar.db import Lead
 from lead_radar.portfolio import pick_cases
 
-GOOD = ("Здравствуйте! Сделаем Telegram-бота для записи в барбершоп: клиент выбирает мастера и время, "
-        "оплачивает онлайн, а вы видите записи в таблице. Начнём со схемы диалога и списка услуг, потом "
-        "подключим оплату и уведомления мастерам, в конце передадим бота и доступы вам. "
-        "Подскажите, какой платёжный сервис вам удобнее — ЮKassa или CloudPayments?")
+GOOD = ("Здравствуйте! Могу начать с прототипа: соберу сценарий записи прямо в Telegram, вы пройдёте его "
+        "как клиент, и сразу будет видно, что поправить.\n\nЧто войдёт:\n\n1. Запись: мастер, услуга, время.\n"
+        "2. Онлайн-оплата при записи.\n3. Список записей и отмена для админа.\n\n"
+        "Какой платёжный сервис вам удобнее — ЮKassa или CloudPayments?")
 
 
 def lead(text="Нужен телеграм-бот для записи клиентов в барбершоп с онлайн-оплатой, бюджет 40 000 ₽",
@@ -34,10 +34,10 @@ def test_case_numbers_allowed_only_with_case():
     l = lead("Нужно автоматизировать учёт выработки на производстве в 1С, сканеры штрихкодов", "integration")
     cases = pick_cases(l.category, l.text)
     assert cases and cases[0].id == "qr-workshop"
-    text = ("Здравствуйте! Сделаем учёт выработки по сканеру прямо в 1С: рабочий сканирует код листа, мастер "
-            "подтверждает, данные сразу в базе. Похожую систему мы сделали для производства дверей — там мастер "
-            "экономит около 790 часов в год. Начнём с разбора ваших документов и маршрутов. "
-            "Какая у вас конфигурация 1С? https://anadept.tech/cases/qr-workshop/")
+    text = ("Здравствуйте! Начну с разбора ваших документов и маршрутов, потом сделаю учёт выработки по сканеру "
+            "прямо в 1С.\n\nЧто войдёт:\n\n1. Сканирование кода листа рабочим.\n2. Подтверждение мастером.\n"
+            "3. Данные сразу в базе 1С.\n\nПохожую систему мы сделали для производства дверей — там мастер "
+            "экономит около 790 часов в год.\n\nКакая у вас конфигурация 1С?")
     assert replies.check(text, l, cases)[0] == []
     assert any("прошлый опыт" in i for i in replies.check(text.replace("790", "сотни"), l, [])[0])
 
@@ -60,7 +60,8 @@ async def test_draft_rewrites_once(monkeypatch):
 
 
 def test_choose_voice():
-    s = Settings()
+    assert replies.choose_voice(Settings(), lead()) == "solo"  # по умолчанию — от первого лица
+    s = Settings(reply_voice="auto")
     small, big = lead(), lead()
     small.budget_min = small.budget_max = 8000
     big.budget_min = big.budget_max = 120000
@@ -87,3 +88,23 @@ async def test_voice_reaches_prompt(monkeypatch):
     monkeypatch.setattr(replies, "complete", fake_complete)
     d = await replies.draft_reply(Settings(), None, lead(), voice="solo")
     assert d.voice == "solo" and "первого лица одного исполнителя" in systems[0]
+
+
+def test_format_and_portfolio_line():
+    l = lead()
+    bad = "Здравствуйте! Сделаю бота для записи с оплатой онлайн и напоминаниями, всё как вы описали, " * 3 + "Сколько мастеров?"
+    assert any("Что войдёт" in i for i in replies.check(bad, l, [])[0])
+    text = replies.finish(GOOD, Settings(), l, "telegram")
+    assert text.endswith("Примеры работ — в профиле. https://t.me/portfoliomatvei_bot/portfolio?startapp=telegram-bot")
+    assert replies.finish(GOOD, Settings(), l, "kwork").endswith("Примеры работ — в профиле.")
+    assert "\n\n\n" not in text
+
+
+async def test_draft_has_portfolio_line(monkeypatch):
+    async def fake_complete(settings, http, model, system, user, **kw):
+        assert "Что войдёт:" in system
+        return GOOD
+
+    monkeypatch.setattr(replies, "complete", fake_complete)
+    d = await replies.draft_reply(Settings(), None, lead(), source_kind="telegram")
+    assert d.ok and d.text.startswith("Здравствуйте!") and "portfoliomatvei_bot" in d.text

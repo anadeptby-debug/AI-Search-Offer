@@ -50,29 +50,68 @@ VOICE_RULES = {
 полного цикла», «команда профессионалов».""",
 }
 
-SYSTEM = """Ты пишешь короткий отклик на заказ. Отклик читает заказчик, который за минуту выбирает
-исполнителя из десятка откликов.
+SYSTEM = """Ты пишешь отклик на заказ. Заказчик выбирает исполнителя из десятка откликов и читает первые строки,
+поэтому отклик короткий, конкретный и легко читается с телефона.
 
 Голос: {voice_rules}
 
 О нас: {profile}
 
+Формат — строго такой, с пустыми строками между блоками:
+
+Здравствуйте! <1–2 предложения: с чего начну или главная деталь задачи — своими словами, по тексту заказа, не пересказ>
+
+Что войдёт:
+
+1. <пункт>
+2. <пункт>
+3. <пункт>
+
+<ровно один вопрос по задаче>
+
+Пример (для заказа на бота записи в барбершоп):
+Здравствуйте! Могу начать с прототипа: соберу сценарий записи прямо в Telegram, вы пройдёте его как клиент, и сразу будет видно, что поправить.
+
+Что войдёт:
+
+1. Запись: мастер, услуга, время.
+2. Напоминание клиенту перед визитом.
+3. Список записей и отмена для админа.
+
+Сколько мастеров и меняется ли график каждую неделю?
+
 Правила:
-- 4–6 предложений, до 800 знаков, живым русским языком, без канцелярита и самолюбования; без списков и заголовков,
-  можно разбить на два коротких абзаца.
-- Приветствие не длиннее «Здравствуйте!», дальше сразу по делу.
-- Первое предложение — своими словами, что нужно заказчику и как это будет сделано, по его тексту.
-- Затем 1–2 предложения плана: из каких шагов работа и что заказчик получит в конце.
-- Опыт: упоминай ТОЛЬКО кейс из блока «Наш кейс» и только его факты и цифры, и только если он прямо
-  помогает убедить в этой задаче; слабая связь — не упоминай вовсе. Если блока нет — не
-  упоминай прошлые проекты вообще и не пиши про «опыт»: убеждай пониманием задачи и планом.
-- Ровно один уточняющий вопрос по задаче — то, что реально влияет на решение (не «расскажите подробнее»).
-- Цену и срок не называй; если заказчик спрашивает о них — скажи, что назовёшь после ответа на вопрос.
+- Первая строка цепляет: подход, первый шаг или подводный камень этой задачи, до 200 знаков. Не «Здравствуйте, готов выполнить».
+- В «Что войдёт» 3–4 пункта, каждый короткий — то, что заказчик получит. Без вступлений и пояснений.
+- Опыт: только если есть блок «Наш кейс» и он прямо про эту задачу — одно предложение после списка с его фактами.
+  Нет блока — о прошлых проектах и «опыте» не пиши.
+- Ровно один вопрос, который реально влияет на решение (не «расскажите подробнее»).
+- Цену и срок не называй; если заказчик спрашивает — скажи, что назовёшь после ответа на вопрос.
 - Не обещай гарантий и не выдумывай цифр, имён и названий, которых нет в заказе или кейсе.
-- Без штампов: «богатый опыт», «индивидуальный подход», «в кратчайшие сроки», «команда профессионалов»,
-  «качественно и в срок», «буду рад сотрудничеству».
-- Ссылку на кейс добавь одну, в конце, только если блок «Наш кейс» есть и в нём есть ссылка.
+- Без штампов: «богатый опыт», «индивидуальный подход», «в кратчайшие сроки», «качественно и в срок», «буду рад сотрудничеству».
+- Без ссылок, подписи и строки про портфолио — её добавят отдельно. Без markdown-звёздочек и эмодзи.
 - В ответе только текст отклика, без кавычек и пояснений."""
+
+# какую карточку портфолио открыть по категории заказа
+PORTFOLIO_CARD = {"chatbot": "telegram-bot", "app": "telegram-bot", "ai": "ai-assistant", "ai_agent": "ai-assistant",
+                  "parsing": "marketplace-parser", "analytics": "marketplace-parser", "integration": "crm-integration",
+                  "automation": "crm-integration", "website": "website"}
+LIST_ITEM = re.compile(r"^\s*\d+[.)]\s+", re.MULTILINE)
+URL = re.compile(r"https?://\S+")
+
+
+def portfolio_line(settings: Settings, lead: Lead, source_kind: str = "") -> str:
+    """Последняя строка отклика. На биржах ссылки запрещены — только «в профиле»."""
+    if source_kind in EXCHANGE_KINDS or not settings.portfolio_url:
+        return "Примеры работ — в профиле."
+    card = PORTFOLIO_CARD.get(lead.category or "")
+    url = settings.portfolio_url + (f"?startapp={card}" if card else "")
+    return f"Примеры работ — в профиле. {url}"
+
+
+def finish(body: str, settings: Settings, lead: Lead, source_kind: str = "") -> str:
+    body = re.sub(r"\n{3,}", "\n\n", body.strip())
+    return f"{body}\n\n{portfolio_line(settings, lead, source_kind)}"
 
 
 @dataclass
@@ -123,13 +162,18 @@ def check(text: str, lead: Lead, cases: list[Case]) -> tuple[list[str], int, lis
             issues.append(f"штамп «{phrase}»")
     allowed = f"{lead.text} {lead.deadline} {lead.budget_min} {lead.budget_max} " + " ".join(c.summary + " " + " ".join(c.facts) + " " + c.url for c in cases)
     allowed_digits = {re.sub(r"\D", "", n) for n in NUMBER.findall(allowed)}
-    for n in NUMBER.findall(text):
+    for n in NUMBER.findall(URL.sub(" ", LIST_ITEM.sub("", text))):
         digits = re.sub(r"\D", "", n)
         if digits and digits not in allowed_digits:
             issues.append(f"цифра «{n.strip()}» не из заказа и не из кейса")
+    items = LIST_ITEM.findall(text)
+    if "Что войдёт:" not in text or not 2 <= len(items) <= 5:
+        issues.append("нет блока «Что войдёт:» со списком из 3–4 пунктов")
+    if not text.lstrip().startswith("Здравствуйте"):
+        issues.append("отклик должен начинаться с «Здравствуйте!»")
     if not cases and EXPERIENCE.search(text):
         issues.append(f"упомянут прошлый опыт («{EXPERIENCE.search(text).group(0)}»), а подходящего кейса нет")
-    report = lint_text(text, genre="letter")
+    report = lint_text(LIST_ITEM.sub("", text), genre="letter")  # нумерация списка — не «ритм» и не канцелярит
     findings = [f"{f.title}: «{f.excerpt}» → {f.advice}" for f in report.findings if f.level != "note"]
     if report.errors:
         issues.append("линтер нашёл артефакты чат-бота")
@@ -159,15 +203,16 @@ async def draft_reply(settings: Settings, http: httpx.AsyncClient, lead: Lead, v
     issues, score, findings = check(text, lead, cases)
     rewritten = False
     if issues or score < MIN_SCORE:
-        report = lint_text(text, genre="letter")
+        report = lint_text(LIST_ITEM.sub("", text), genre="letter")
         brief = build_brief(text, report, mode="careful")
         extra = "\n".join(f"- {i}" for i in issues)
         fix = (f"{brief}\n\nДополнительно исправь (это обязательные требования к отклику):\n{extra}\n"
-               f"Требования к отклику — те же, что в исходном задании; факты брать только из заказа и кейса.\n\n"
+               f"Требования к отклику — те же, что в исходном задании: сохрани формат (приветствие и зацепка, «Что войдёт:» "
+               f"со списком, один вопрос), факты брать только из заказа и кейса.\n\n"
                f"{user}\n\nВерни ТОЛЬКО исправленный текст отклика, без раздела «что изменено».")
         text = await complete(settings, http, settings.reply_model, system, fix, effort="medium")
         text = text.split("\n---", 1)[0].strip().strip('"«»')
         issues, score, findings = check(text, lead, cases)
         rewritten = True
-    return Draft(text=text, score=score, issues=issues, findings=findings, cases=[c.id for c in cases],
-                 rewritten=rewritten, voice=voice)
+    return Draft(text=finish(text, settings, lead, source_kind), score=score, issues=issues, findings=findings,
+                 cases=[c.id for c in cases], rewritten=rewritten, voice=voice)
