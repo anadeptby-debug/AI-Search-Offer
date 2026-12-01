@@ -1,7 +1,7 @@
 [project]
 name = "lead-radar"
 version = "0.1.0"
-description = "Поиск фриланс-заказов и потенциальных клиентов в Telegram, ВКонтакте и на биржах СНГ"
+description = "Поиск фриланс-заказов и потенциальных клиентов в Telegram"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

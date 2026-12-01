@@ -4,14 +4,15 @@
 <div class="panel" style="margin-bottom:16px">
 <form class="filters" method="post" action="/sources" style="margin:0">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<select name="kind" aria-label="Вид">{% for k, v in SOURCE_KINDS.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
-<input name="address" placeholder="@канал, wall:группа или search:запрос" required style="min-width:280px" aria-label="Адрес">
+<select name="kind" aria-label="Вид">{% for k, v in SOURCE_KINDS.items() if k in ENABLED_SOURCE_KINDS %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+<input name="address" placeholder="@канал или https://t.me/канал" required style="min-width:280px" aria-label="Адрес">
 <input name="title" placeholder="Название" aria-label="Название">
 <label><input type="checkbox" name="order_feed" value="true"> лента заказов</label>
 <button class="primary" type="submit">Добавить</button>
 </form>
 </div>
 <p class="muted">Статистика за 14 дней. «Лента заказов» — каждый пост отдаётся модели без фильтра по словам.</p>
+<p class="muted">Сейчас поиск работает только в Telegram. Биржи и ВКонтакте на паузе; ранее собранные заказы сохранены.</p>
 <div class="panel" style="overflow-x:auto">
 <table>
 <tr><th>Источник</th><th>Собрано</th><th>Заказов</th><th>👍</th><th>Последний успех</th><th>Статус</th><th>Вес</th><th></th></tr>
@@ -26,7 +27,7 @@
 <td colspan="3">
 <form method="post" action="/sources/{{ s.id }}" class="actions">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<select name="status" aria-label="Статус">{% for k, v in [('active','активен'),('paused','пауза'),('candidate','кандидат'),('rejected','отклонён')] %}<option value="{{ k }}" {{ 'selected' if s.status==k }}>{{ v }}</option>{% endfor %}</select>
+<select name="status" aria-label="Статус">{% for k, v in [('active','активен'),('paused','пауза'),('candidate','кандидат'),('rejected','отклонён')] if k != 'active' or s.kind in ENABLED_SOURCE_KINDS %}<option value="{{ k }}" {{ 'selected' if s.status==k }}>{{ v }}</option>{% endfor %}</select>
 <input name="weight" value="{{ '%.1f'|format(s.weight) }}" style="width:60px" aria-label="Вес">
 <select name="order_feed" aria-label="Лента заказов"><option value="1" {{ 'selected' if s.order_feed }}>лента</option><option value="0" {{ 'selected' if not s.order_feed }}>фильтр</option></select>
 <button type="submit">Сохранить</button>

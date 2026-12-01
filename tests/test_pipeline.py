@@ -122,38 +122,30 @@ def test_competition_affects_score():
     assert score(**base, responses=0) > score(**base) > score(**base, responses=40)
 
 
-async def test_auto_draft_off_by_default(env):
-    pipe, *_ = env
+async def test_legacy_auto_draft_setting_does_not_generate(env, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
 
-    async def notifier(lead, source):
-        return 777
+    from lead_radar.db import Reply
+    from lead_radar.notify.telegram_bot import TelegramBot
 
-    pipe.notifier = notifier
-    called = []
-    pipe.after_notify = lambda lead_id, message_id: called.append(lead_id)
-    await pipe.process(1, [post("1", TEXT)])
-    assert called == []  # по умолчанию черновик только по кнопке
-
-
-async def test_auto_draft_after_commit(env):
+    monkeypatch.setenv("AUTO_DRAFT_MIN_SCORE", "1")
     pipe, sm, _, _ = env
-    pipe.settings.auto_draft_min_score = 70
+    settings = Settings(bot_token="test", notify_chat_id=123)
+    bot = TelegramBot(settings, None, sm)
+    bot._call = AsyncMock(return_value={"message_id": 777})
+    bot.schedule_draft = Mock()
+    pipe.settings = settings
+    pipe.notifier = bot.notify
 
-    async def notifier(lead, source):
-        return 777
+    st = await pipe.process(1, [post("1", TEXT)])
+    assert st.new_leads == 1 and st.notified == 1
+    bot.schedule_draft.assert_not_called()
+    async with sm() as session:
+        assert (await session.execute(select(Reply))).scalars().all() == []
 
-    pipe.notifier = notifier
-    called = []
-
-    def after(lead_id, message_id):
-        called.append((lead_id, message_id))
-
-    pipe.after_notify = after
-    await pipe.process(1, [post("1", TEXT)])
-    assert called == [(1, 777)]
-    pipe.settings.auto_draft_min_score = 0
-    await pipe.process(1, [post("2", "Нужно сделать парсер маркетплейса Wildberries с выгрузкой в Excel, бюджет 20к")])
-    assert len(called) == 1
+    await bot._handle_callback({"id": "click", "data": "d:1:1",
+                                "message": {"chat": {"id": 123}, "message_id": 777}})
+    bot.schedule_draft.assert_called_once_with(1, 777)
 
 
 async def test_busy_telegram_session_does_not_crash(tmp_path, monkeypatch):
