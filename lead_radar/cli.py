@@ -48,20 +48,16 @@ async def _seed() -> None:
 
 
 async def _check() -> None:
-    from sqlalchemy import select
-
-    from .app import build_app, poll_source, seed_sources
-    from .db import Source
+    from .app import ENABLED_SOURCE_KINDS, active_sources, build_app, poll_source, seed_sources
 
     s = get_settings()
     app = await build_app(s)
     if app.session_busy:
-        print("Аккаунт Telegram занят запущенным радаром: каналы и биржи проверяю, группы и закрытые чаты — нет.\n"
+        print("Аккаунт Telegram занят запущенным радаром: каналы проверяю, группы и закрытые чаты — нет.\n"
               "Чтобы проверить и их: docker compose stop radar → lead-radar check → docker compose start radar.\n")
     app.pipeline.notifier = None  # проверка без уведомлений
     await seed_sources(app.sessionmaker)
-    async with app.sessionmaker() as session:
-        sources = list((await session.execute(select(Source).where(Source.status == "active"))).scalars())
+    sources = await active_sources(app, ENABLED_SOURCE_KINDS)
     print(f"{'источник':45} {'собрано':>8} {'заказов':>8} {'дублей':>7} {'отсеяно':>8}  ошибка")
     for src in sources:
         st = await poll_source(app, src)

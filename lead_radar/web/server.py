@@ -12,6 +12,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
+from ..app import ENABLED_SOURCE_KINDS, pause_unsupported_sources
 from ..config import Settings, get_settings
 from ..db import (
     LEAD_STATUSES,
@@ -47,6 +48,7 @@ SOURCE_KINDS = {
     "freelance_ru": "Freelance.ru", "freelancehunt": "Freelancehunt",
 }
 TEMPLATES.env.globals["SOURCE_KINDS"] = SOURCE_KINDS
+TEMPLATES.env.globals["ENABLED_SOURCE_KINDS"] = ENABLED_SOURCE_KINDS
 TEMPLATES.env.globals["GROUPS"] = GROUPS
 TEMPLATES.env.globals["VOICES"] = {"solo": "от себя (я)", "team": "от команды (мы)"}
 TEMPLATES.env.filters["reason"] = reason_label
@@ -76,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await create_schema(engine)
+        await pause_unsupported_sources(sm)
         yield
         await engine.dispose()
 
@@ -263,7 +266,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         address = address.strip()
         if kind == "telegram":
             address = address.removeprefix("https://").removeprefix("t.me/").lstrip("@").strip("/")
-        if kind not in SOURCE_KINDS or not address:
+        if kind not in ENABLED_SOURCE_KINDS:
+            raise HTTPException(400, "Сейчас доступны только источники Telegram")
+        if not address:
             raise HTTPException(400, "Неверный источник")
         exists = await session.scalar(select(Source.id).where(Source.kind == kind, Source.address == address))
         if not exists:
@@ -278,6 +283,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         src = await session.get(Source, source_id)
         if src is None:
             raise HTTPException(404)
+        if status == "active" and src.kind not in ENABLED_SOURCE_KINDS:
+            raise HTTPException(400, "Сейчас доступны только источники Telegram")
         if status in ("active", "paused", "rejected", "candidate"):
             src.status = status
         if weight:

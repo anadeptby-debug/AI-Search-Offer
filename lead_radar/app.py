@@ -7,22 +7,29 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from .collectors.base import Collector, http_client
-from .collectors.exchanges import FLCollector, FreelancehuntCollector, FreelanceRuCollector, KworkCollector
 from .collectors.telegram_web import TelegramWebCollector
-from .collectors.vk import VKCollector
 from .config import Settings
 from .db import SOURCE_ACTIVE, Source, create_schema, make_engine, make_sessionmaker
 from .notify.telegram_bot import TelegramBot
 from .pipeline.classifier import make_classifier
 from .pipeline.process import Pipeline, Stats
-from .sources_seed import EXCHANGES, TELEGRAM_CHANNELS, VK_SEARCHES
+from .sources_seed import TELEGRAM_CHANNELS
 
 log = logging.getLogger(__name__)
 
-EXCHANGE_KINDS = {"fl", "kwork", "freelance_ru", "freelancehunt"}
+ENABLED_SOURCE_KINDS = frozenset({"telegram"})
+
+
+async def pause_unsupported_sources(sm) -> None:
+    """При обновлении ставим старые источники вне Telegram на паузу, сохраняя историю."""
+    async with sm() as session:
+        await session.execute(update(Source).where(
+            Source.kind.not_in(ENABLED_SOURCE_KINDS), Source.status == SOURCE_ACTIVE,
+        ).values(status="paused"))
+        await session.commit()
 
 
 @dataclass
@@ -53,15 +60,7 @@ async def build_app(settings: Settings, *, with_telethon: bool = True) -> App:
     if settings.llm_enabled:
         classifier = make_classifier(settings, http)
     pipeline = Pipeline(settings, sm, classifier, bot.notify if bot.enabled else None)
-    if bot.enabled:
-        pipeline.after_notify = bot.schedule_draft
-
     collectors: dict[str, Collector] = {
-        "fl": FLCollector(http),
-        "kwork": KworkCollector(http),
-        "freelance_ru": FreelanceRuCollector(http),
-        "freelancehunt": FreelancehuntCollector(http),
-        "vk": VKCollector(http, settings.vk_token),
         "telegram": TelegramWebCollector(http),
     }
     telethon_client = None
@@ -93,6 +92,7 @@ async def build_app(settings: Settings, *, with_telethon: bool = True) -> App:
 
 
 async def seed_sources(sm) -> int:
+    await pause_unsupported_sources(sm)
     added = 0
     async with sm() as session:
         existing = {(s.kind, s.address) for s in (await session.execute(select(Source))).scalars()}
@@ -100,19 +100,13 @@ async def seed_sources(sm) -> int:
             if ("telegram", address) not in existing:
                 session.add(Source(kind="telegram", address=address, title=title, order_feed=feed))
                 added += 1
-        for kind, address, title, status, feed in EXCHANGES:
-            if (kind, address) not in existing:
-                session.add(Source(kind=kind, address=address, title=title, status=status, order_feed=feed))
-                added += 1
-        for q in VK_SEARCHES:
-            if ("vk", f"search:{q}") not in existing:
-                session.add(Source(kind="vk", address=f"search:{q}", title=f"VK поиск: {q}", status="paused"))
-                added += 1
         await session.commit()
     return added
 
 
 async def poll_source(app: App, source: Source) -> Stats:
+    if source.kind not in ENABLED_SOURCE_KINDS:
+        return Stats()
     collector = app.collectors.get(source.kind)
     if collector is None:
         return Stats(errors=[f"нет сборщика для {source.kind}"])
@@ -142,7 +136,9 @@ async def poll_source(app: App, source: Source) -> Stats:
 
 async def active_sources(app: App, kinds: set[str]) -> list[Source]:
     async with app.sessionmaker() as session:
-        rows = await session.execute(select(Source).where(Source.status == SOURCE_ACTIVE, Source.kind.in_(kinds)))
+        rows = await session.execute(select(Source).where(
+            Source.status == SOURCE_ACTIVE, Source.kind.in_(kinds & ENABLED_SOURCE_KINDS),
+        ))
         return list(rows.scalars())
 
 
@@ -201,8 +197,6 @@ async def run_forever(settings: Settings) -> None:
     await seed_sources(app.sessionmaker)
     tasks = [
         _loop(app, "telegram", {"telegram"}, settings.poll_telegram),
-        _loop(app, "биржи", EXCHANGE_KINDS, settings.poll_exchanges),
-        _loop(app, "vk", {"vk"}, settings.poll_vk),
         app.bot.poll_updates_forever(),
         _discover_loop(app),
         _send_loop(app),

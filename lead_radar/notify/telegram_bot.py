@@ -54,7 +54,7 @@ def keyboard(lead: Lead) -> dict:
         {"text": "👍 Подходит", "callback_data": f"r:{lead.id}:1"},
         {"text": "👎 Мимо", "callback_data": f"r:{lead.id}:-1"},
     ])
-    rows.append([{"text": "✍️ Черновик отклика", "callback_data": f"d:{lead.id}:1"}])
+    rows.append([{"text": "✍️ Сгенерировать отклик", "callback_data": f"d:{lead.id}:1"}])
     rows.append([
         {"text": "В работу", "callback_data": f"s:{lead.id}:in_work"},
         {"text": "Мусор", "callback_data": f"s:{lead.id}:junk"},
@@ -98,7 +98,7 @@ class TelegramBot:
         return msg.get("message_id")
 
     def schedule_draft(self, lead_id: int, reply_to: int | None = None) -> None:
-        """Черновик в фоне: уведомление уже ушло, черновик придёт ответом на него через 15–40 секунд."""
+        """Генерация по кнопке в фоне: черновик придёт ответом на карточку заказа."""
         task = asyncio.create_task(self._send_draft(lead_id, reply_to))
         self._tasks = getattr(self, "_tasks", set())
         self._tasks.add(task)

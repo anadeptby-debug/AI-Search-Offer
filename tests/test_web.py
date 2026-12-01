@@ -17,6 +17,9 @@ def test_login_and_pages(tmp_path):
         csrf = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
         client.post("/sources", data={"csrf": csrf, "kind": "telegram", "address": "https://t.me/test_chan"})
         assert "test_chan" in client.get("/sources").text
+        assert '<option value="vk">' not in page and '<option value="kwork">' not in page
+        for kind in ("vk", "fl", "kwork", "freelance_ru", "freelancehunt"):
+            assert client.post("/sources", data={"csrf": csrf, "kind": kind, "address": "x"}).status_code == 400
         assert client.post("/sources", data={"csrf": "bad", "kind": "telegram", "address": "x"}).status_code == 400
         assert client.get("/stats").status_code == 200
         assert client.get("/rejected").status_code == 200
@@ -63,3 +66,61 @@ def test_rescue_from_rejected(tmp_path):
         await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_existing_exchange_cannot_be_reactivated(tmp_path):
+    import asyncio
+
+    from lead_radar.db import Source, create_schema, make_engine, make_sessionmaker
+
+    url = f"sqlite+aiosqlite:///{tmp_path}/old.db"
+
+    async def prepare():
+        engine = make_engine(url)
+        await create_schema(engine)
+        async with make_sessionmaker(engine)() as session:
+            session.add(Source(id=1, kind="kwork", address="41", title="Старая биржа"))
+            await session.commit()
+        await engine.dispose()
+
+    asyncio.run(prepare())
+    with TestClient(create_app(Settings(database_url=url, admin_password="pw", secret_key="k"))) as client:
+        client.post("/login", data={"password": "pw"})
+        page = client.get("/sources").text
+        assert 'value="paused" selected' in page
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+        assert client.post("/sources/1", data={"csrf": csrf, "status": "active"}).status_code == 400
+
+
+def test_web_generates_only_after_button_post(tmp_path, monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from lead_radar.db import Lead, Source, create_schema, make_engine, make_sessionmaker
+    from lead_radar.replies import Draft
+
+    url = f"sqlite+aiosqlite:///{tmp_path}/reply.db"
+
+    async def prepare():
+        engine = make_engine(url)
+        await create_schema(engine)
+        async with make_sessionmaker(engine)() as session:
+            session.add(Source(id=1, kind="telegram", address="channel"))
+            session.add(Lead(id=1, text="Нужен бот", first_source_id=1))
+            await session.commit()
+        await engine.dispose()
+
+    asyncio.run(prepare())
+    generate = AsyncMock(return_value=Draft(text="Текст отклика", score=95, voice="solo"))
+    monkeypatch.setattr("lead_radar.web.server.draft_reply", generate)
+    with TestClient(create_app(Settings(database_url=url, admin_password="pw", secret_key="k"))) as client:
+        client.post("/login", data={"password": "pw"})
+        page = client.get("/leads/1").text
+        assert "Сгенерировать отклик" in page
+        generate.assert_not_awaited()
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+        assert client.post("/leads/1/reply", data={"csrf": "bad"}).status_code == 400
+        generate.assert_not_awaited()
+        response = client.post("/leads/1/reply", data={"csrf": csrf})
+        assert "Текст отклика" in response.text
+        generate.assert_awaited_once()

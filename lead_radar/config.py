@@ -37,8 +37,6 @@ class Settings(BaseSettings):
     # ссылка на портфолио в конце отклика (в Telegram и ВКонтакте; на биржах ссылки запрещены)
     portfolio_url: str = "https://t.me/portfoliomatvei_bot/portfolio"
     reply_solo_max_budget: int = 30000  # в рублях: дешевле — отклик от себя, дороже — от команды
-    # 0 — черновик только по кнопке (по умолчанию); N — готовить сам после уведомления при скоре от N
-    auto_draft_min_score: int = 0
     # отправка отклика заказчику в Telegram по кнопке: не больше N за сутки (защита аккаунта)
     send_daily_limit: int = 20
     llm_daily_limit: int = 1500  # не больше стольких вызовов классификатора в сутки
@@ -62,8 +60,6 @@ class Settings(BaseSettings):
 
     # --- расписание (секунды) ---
     poll_telegram: int = 120
-    poll_exchanges: int = 180
-    poll_vk: int = 900
 
     # --- профиль исполнителя: от него зависят фильтр и оценки ---
     profile_text: str = (

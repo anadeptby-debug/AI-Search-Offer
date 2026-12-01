@@ -20,7 +20,6 @@ from .scoring import freshness, score
 log = logging.getLogger(__name__)
 
 Notifier = Callable[[Lead, Source], Awaitable[int | None]]  # возвращает id сообщения
-AfterNotify = Callable[[int, int | None], None]  # (id заказа, id сообщения) — после сохранения в базу
 
 # Категории префильтра → категории модели (когда модель выключена)
 _PREFILTER_TO_CATEGORY = {"dev": "it_other"}
@@ -49,8 +48,6 @@ class Pipeline:
         self.sessionmaker = sessionmaker
         self.classifier = classifier
         self.notifier = notifier
-        self.after_notify: AfterNotify | None = None
-        self._after_commit: list[tuple[int, int | None]] = []
         self._examples: str | None = None
 
     async def _feedback_examples(self, session: AsyncSession) -> str:
@@ -110,18 +107,11 @@ class Pipeline:
                 try:
                     await self._process_one(session, source, post, stats)
                     await session.commit()
-                    # Черновик отклика готовится после сохранения: генератор читает заказ из базы
-                    for lead_id, message_id in self._after_commit:
-                        if self.after_notify is not None:
-                            self.after_notify(lead_id, message_id)
-                    self._after_commit.clear()
                 except LLMRefused as exc:
                     await session.rollback()
-                    self._after_commit.clear()
                     stats.errors.append(f"{post.url}: модель отказалась ({exc})")
                 except Exception as exc:  # один битый пост не должен ронять весь источник
                     await session.rollback()
-                    self._after_commit.clear()
                     log.exception("Ошибка обработки %s", post.url)
                     stats.errors.append(f"{post.url}: {exc}")
         return stats
@@ -207,11 +197,9 @@ class Pipeline:
 
         if self._should_notify(lead) and self.notifier is not None:
             try:
-                message_id = await self.notifier(lead, source)
+                await self.notifier(lead, source)
                 lead.notified_at = datetime.now(UTC)
                 stats.notified += 1
-                if 0 < self.settings.auto_draft_min_score <= lead.score:
-                    self._after_commit.append((lead.id, message_id))
             except Exception as exc:
                 log.exception("Не удалось отправить уведомление")
                 stats.errors.append(f"уведомление: {exc}")
