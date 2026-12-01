@@ -172,3 +172,39 @@ async def test_busy_telegram_session_does_not_crash(tmp_path, monkeypatch):
     assert app.session_busy and app.telethon is None
     assert type(app.collectors["telegram"]).__name__ == "TelegramWebCollector"
     await app.close()
+
+
+async def test_only_fresh_orders_notified(env):
+    pipe, sm, clf, sent = env
+    assert pipe.settings.notify_max_age_hours == 6
+    await pipe.process(1, [post("f1", "Нужен телеграм бот для записи клиентов, бюджет 20000", hours=2)])
+    await pipe.process(1, [post("f2", "Нужен парсер сайта конкурентов в таблицу, оплата сразу", hours=10)])
+    assert len(sent) == 1  # десятичасовой заказ сохранён, но без уведомления
+    async with sm() as s:
+        assert len((await s.execute(select(Lead))).scalars().all()) == 2
+
+
+def test_freshness_window_and_unknown_date():
+    pipe = Pipeline(Settings(notify_max_age_hours=3), None, None, None)
+    now = datetime.now(UTC)
+    assert pipe.is_fresh(now - timedelta(hours=2), now)
+    assert not pipe.is_fresh(now - timedelta(hours=4), now)
+    assert pipe.is_fresh(None, now)
+    assert Pipeline(Settings(notify_max_age_hours=0), None, None, None).is_fresh(now - timedelta(hours=40), now)
+
+
+async def test_any_region_source(env):
+    pipe, sm, clf, sent = env
+    async with sm() as s:
+        s.add(Source(id=3, kind="telegram", address="Itmankz", title="IT биржа СНГ", order_feed=True))
+        await s.commit()
+
+    async def kz(text, hint="", examples=""):
+        return Verdict(task="сайт", tech_work=True, employment="project", intent="direct_order",
+                       category="website", region="KZ", relevance=90, commercial=80, summary="Сайт")
+    clf.classify = kz
+    await pipe.process(1, [post("k1", "Нужен сайт для компании в Алматы, бюджет 300000 тенге")])
+    await pipe.process(3, [post("k2", "Нужен лендинг для студии в Астане, бюджет 200000 тенге")])
+    async with sm() as s:
+        outcomes = {r.external_id: r.outcome for r in (await s.execute(select(RawPost))).scalars()}
+    assert outcomes["k1"] == "region_KZ" and outcomes["k2"] == "lead"

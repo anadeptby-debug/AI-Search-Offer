@@ -43,8 +43,12 @@ class Settings(BaseSettings):
 
     # --- отбор ---
     allowed_regions: str = "RU,BY,unknown"
+    # источники, где регион не проверяется (например, биржа СНГ): адреса через запятую
+    any_region_sources: str = "Itmankz"
     notify_min_score: int = 55
     notify_potential_needs: bool = True
+    # уведомлять только о свежих заказах: опубликованных не раньше чем N часов назад (0 — без ограничения)
+    notify_max_age_hours: int = 6
     dedup_window_days: int = 10
 
     # --- веб-панель ---
@@ -71,6 +75,9 @@ class Settings(BaseSettings):
         "Не берём задачи совсем без технической работы: дизайн без разработки, SMM, тексты, монтаж "
         "видео, продажи, ручной ввод данных, работу в штат."
     )
+
+    def any_region(self, address: str) -> bool:
+        return address.lower().lstrip("@") in {a.strip().lower().lstrip("@") for a in self.any_region_sources.split(",") if a.strip()}
 
     def regions(self) -> set[str]:
         return {r.strip() for r in self.allowed_regions.split(",") if r.strip()}

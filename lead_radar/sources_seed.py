@@ -33,6 +33,28 @@ TELEGRAM_CHANNELS: list[tuple[str, str, bool]] = [
     ("devjobs42", "Доработки42", True),
     ("frilanser_vacansii", "ФРИЛАНСЕР: удалённая работа", False),
     ("Koteyka_Freelancer", "Фриланс Котики", False),
+    # добавлены 01.12.2026: профильные каналы и чаты с заказами
+    ("zerocode_jobs", "Запили мне, зерокодер", True),
+    ("FreeFounders", "Поиск исполнителей ClubFounders", True),
+    ("job_for_bots", "Заказы для разработчиков ботов", True),
+    ("vakansii_chatgpt", "AI / Вайбкодинг", False),
+    ("ad_unions", "Ad-union", True),
+    ("aivacancychannel", "ИИ Вакансии и заказы", True),
+    ("program_job", "Работа для программиста", True),
+    # B2B: агентства, интеграторы, субподряд (чаты — модель ищет в них задачи и партнёрства)
+    ("digital_partners_chat", "Digital: партнёрства и подрядчики", False),
+    ("IntegratoryCRM", "Интеграторы CRM", False),
+    ("Itmankz", "IT биржа СНГ", False),  # регион не проверяется: ANY_REGION_SOURCES
+    ("biznespartnery", "Поиск заказчиков и исполнителей", False),
+    ("agencyboss", "Управление агентством", False),
+]
+
+# В какие каналы и чаты вступить аккаунтом (команда `lead-radar join`, не больше 10 в сутки).
+# Каналы радар читает и без вступления; вступление нужно для групп и чтобы видеть заказы в Telegram самому.
+JOIN_RECOMMENDED: list[str] = [
+    "zerocode_jobs", "search_techspec", "FreeFounders", "job_for_bots", "slavelancers", "digitaltender",
+    "vakansii_chatgpt", "ad_unions", "aivacancychannel", "freelancetaverna", "program_job", "FreeVacanciesIT",
+    "job_developer", "digital_partners_chat", "IntegratoryCRM", "Itmankz", "biznespartnery", "agencyboss",
 ]
 
 # (вид, адрес, название, статус, лента заказов?)

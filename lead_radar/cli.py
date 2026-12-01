@@ -6,6 +6,7 @@
   lead-radar check      — один проход по всем активным источникам с отчётом (без уведомлений)
   lead-radar eval FILE  — проверка фильтра и модели на размеченном наборе
   lead-radar discover   — поиск новых Telegram-каналов и групп (попадут в панель кандидатами)
+  lead-radar join       — вступить аккаунтом в рекомендованные каналы и чаты (до 10 в сутки)
 """
 
 import argparse
@@ -84,6 +85,28 @@ async def _discover() -> None:
     await app.close()
 
 
+async def _join(addresses: list[str], limit: int) -> None:
+    from .app import build_app, seed_sources
+    from .join import join_all
+    from .sources_seed import JOIN_RECOMMENDED
+
+    app = await build_app(get_settings())
+    if app.session_busy:
+        await app.close()
+        sys.exit("Аккаунт занят запущенным радаром: docker compose stop radar → lead-radar join → docker compose start radar")
+    if app.telethon is None:
+        await app.close()
+        sys.exit("Аккаунт Telegram не подключён: сначала lead-radar login")
+    await seed_sources(app.sessionmaker)
+    targets = addresses or JOIN_RECOMMENDED
+    print(f"Вступаю в {len(targets)} каналов и чатов, не больше {limit} за сутки, с паузами 45–120 с…")
+    r = await join_all(app.telethon, app.sessionmaker, targets, limit=limit)
+    print(f"Готово: вступил {len(r['joined'])}, заявок {len(r['requested'])}, уже был {len(r['already'])}, ошибок {len(r['failed'])}.")
+    for name, why in r["failed"]:
+        print(f"  @{name}: {why}")
+    await app.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="lead-radar")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -93,6 +116,9 @@ def main() -> None:
     sub.add_parser("seed")
     sub.add_parser("check")
     sub.add_parser("discover")
+    jn = sub.add_parser("join")
+    jn.add_argument("addresses", nargs="*", help="адреса без @; по умолчанию — рекомендованный список")
+    jn.add_argument("--limit", type=int, default=10, help="не больше стольких вступлений в сутки")
     ev = sub.add_parser("eval")
     ev.add_argument("file")
     ev.add_argument("--no-llm", action="store_true", help="только префильтр, без вызовов модели")
@@ -116,6 +142,8 @@ def main() -> None:
         asyncio.run(_check())
     elif args.cmd == "discover":
         asyncio.run(_discover())
+    elif args.cmd == "join":
+        asyncio.run(_join(args.addresses, args.limit))
     elif args.cmd == "eval":
         from .evaluate import run_eval
 

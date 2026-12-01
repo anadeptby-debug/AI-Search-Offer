@@ -164,7 +164,7 @@ class Pipeline:
                            else f"llm_{verdict.reject_reason or 'rejected'}")
             stats.rejected += 1
             return
-        if verdict.region not in self.settings.regions():
+        if verdict.region not in self.settings.regions() and not self.settings.any_region(source.address):
             raw.outcome = f"region_{verdict.region}"
             stats.rejected += 1
             return
@@ -221,7 +221,20 @@ class Pipeline:
             return False
         if lead.intent == "potential_need" and not self.settings.notify_potential_needs:
             return False
-        return freshness(lead.published_at) > 0  # не старше трёх суток
+        return self.is_fresh(lead.published_at)
+
+    def is_fresh(self, published: datetime | None, now: datetime | None = None) -> bool:
+        """Свежий заказ: опубликован не раньше NOTIFY_MAX_AGE_HOURS назад. Дата неизвестна — считаем свежим:
+        пост только что появился в источнике (старые посты первого прохода отсекает poll_source)."""
+        if published is None:
+            return True
+        hours = self.settings.notify_max_age_hours
+        if hours <= 0:
+            return freshness(published, now) > 0
+        now = now or datetime.now(UTC)
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=UTC)
+        return now - published <= timedelta(hours=hours)
 
     @staticmethod
     def _heuristic_verdict(match, order_feed: bool, chat: bool) -> Verdict:
