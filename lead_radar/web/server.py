@@ -355,6 +355,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cached = await session.get(LLMCache, raw.text_hash)
         if cached is not None:
             await session.delete(cached)
+        if raw.outcome == "lead_manual" and raw.author:
+            from ..bait import unblock  # ошибочно заблокированный автор — снова в ленте
+            await unblock(session, raw.author)
         await session.commit()
         target = back if back.startswith("/") else "/rejected"
         return RedirectResponse(target, status_code=303)

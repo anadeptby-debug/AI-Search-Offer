@@ -194,6 +194,10 @@ async def _send_loop(app: App) -> None:
 
 async def run_forever(settings: Settings) -> None:
     app = await build_app(settings)
+    if app.telethon is not None and await app.telethon.is_user_authorized():
+        from .bait import watch_private_messages
+
+        watch_private_messages(app)  # ответы на отклики: приманки — в чёрный список
     await seed_sources(app.sessionmaker)
     tasks = [
         _loop(app, "telegram", {"telegram"}, settings.poll_telegram),

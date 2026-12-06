@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from .. import bait
 from ..collectors.base import Post
 from ..config import Settings
 from ..db import Lead, LLMCache, RawPost, Source
@@ -143,6 +144,13 @@ class Pipeline:
             stats.rejected += 1
             return
 
+        # Приманки агрегаторов: текст как у настоящего заказа, поэтому смотрим на автора — до модели
+        trap = await self._bait_reason(session, post, text, source, chat)
+        if trap:
+            raw.outcome = f"bait_{trap}"
+            stats.rejected += 1
+            return
+
         hint = f"{source.kind} {source.title or source.address}".strip()
         verdict = await self._verdict(session, h, text, hint)
         by_words = verdict is None
@@ -203,6 +211,16 @@ class Pipeline:
             except Exception as exc:
                 log.exception("Не удалось отправить уведомление")
                 stats.errors.append(f"уведомление: {exc}")
+
+    async def _bait_reason(self, session: AsyncSession, post: Post, text: str, source: Source,
+                           chat: bool) -> str:
+        if await bait.blocked_in(session, post.author, text):
+            return "blocked"
+        if await bait.is_serial_author(session, post.author, self.settings.bait_author_max_leads):
+            return "serial"
+        if source.kind == "telegram" and not source.order_feed and bait.has_bot_start_link(text):
+            return "botlink"
+        return ""
 
     def _should_notify(self, lead: Lead) -> bool:
         if lead.score < self.settings.notify_min_score:
