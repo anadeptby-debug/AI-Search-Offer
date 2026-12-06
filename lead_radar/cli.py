@@ -44,7 +44,7 @@ async def _seed() -> None:
     s = get_settings()
     engine = make_engine(s.database_url)
     await create_schema(engine)
-    print(f"Добавлено источников: {await seed_sources(make_sessionmaker(engine))}")
+    print(f"Добавлено источников: {await seed_sources(make_sessionmaker(engine), s)}")
 
 
 async def _check() -> None:
@@ -56,7 +56,7 @@ async def _check() -> None:
         print("Аккаунт Telegram занят запущенным радаром: каналы проверяю, группы и закрытые чаты — нет.\n"
               "Чтобы проверить и их: docker compose stop radar → lead-radar check → docker compose start radar.\n")
     app.pipeline.notifier = None  # проверка без уведомлений
-    await seed_sources(app.sessionmaker)
+    await seed_sources(app.sessionmaker, s)
     sources = await active_sources(app, ENABLED_SOURCE_KINDS)
     print(f"{'источник':45} {'собрано':>8} {'заказов':>8} {'дублей':>7} {'отсеяно':>8}  ошибка")
     for src in sources:
@@ -72,12 +72,14 @@ async def _discover() -> None:
     from .app import build_app
     from .discovery import discover
 
-    app = await build_app(get_settings())
+    s = get_settings()
+    app = await build_app(s)
     tg = app.telethon if app.telethon is not None and await app.telethon.is_user_authorized() else None
-    added = await discover(app.sessionmaker, app.http, tg)
-    print(f"Новых кандидатов: {len(added)}")
+    added = await discover(app.sessionmaker, app.http, tg, auto_activate=s.discovery_auto_activate)
+    print(f"Новых источников{' (подключены)' if s.discovery_auto_activate else ' (кандидаты)'}: {len(added)}")
     for ev in added:
-        print(f"  @{ev.username} — {ev.title}: доля заказов {ev.lead_share:.0%}, подписчиков {ev.subscribers}")
+        print(f"  @{ev.username} — {ev.title} ({ev.kind_label}): доля заказов {ev.lead_share:.0%}, "
+              f"подписчиков {ev.subscribers}")
     await app.close()
 
 
@@ -93,7 +95,7 @@ async def _join(addresses: list[str], limit: int) -> None:
     if app.telethon is None:
         await app.close()
         sys.exit("Аккаунт Telegram не подключён: сначала lead-radar login")
-    await seed_sources(app.sessionmaker)
+    await seed_sources(app.sessionmaker, app.settings)
     targets = addresses or JOIN_RECOMMENDED
     print(f"Вступаю в {len(targets)} каналов и чатов, не больше {limit} за сутки, с паузами 45–120 с…")
     r = await join_all(app.telethon, app.sessionmaker, targets, limit=limit)

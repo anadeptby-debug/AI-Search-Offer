@@ -6,7 +6,11 @@
 
 Кандидат оценивается по последним постам: какая доля проходит наш фильтр по словам,
 как давно был последний пост, сколько подписчиков. Подходящие попадают в панель со
-статусом «кандидат» — подключает их человек.
+статусом «кандидат» — подключает их человек, либо, при DISCOVERY_AUTO_ACTIVATE, сразу
+становятся активными (владелец получает список в бот и может поставить лишнее на паузу).
+
+Бизнес-чаты (предприниматели, селлеры, рестораторы) оцениваются иначе: заказов там мало,
+зато есть потенциальные клиенты. Такой чат подходит, если он большой, живой и про бизнес.
 """
 
 import asyncio
@@ -20,7 +24,7 @@ from sqlalchemy import select
 
 from .collectors.base import Post
 from .collectors.telegram_web import parse_preview
-from .db import SOURCE_CANDIDATE, SOURCE_REJECTED, Source
+from .db import SOURCE_ACTIVE, SOURCE_CANDIDATE, SOURCE_REJECTED, Source
 from .pipeline.prefilter import _VETO, WEAK_CATEGORIES, match
 
 log = logging.getLogger(__name__)
@@ -31,7 +35,25 @@ SEARCH_QUERIES = [
     "заказы телеграм бот", "заказы сайты", "фриланс it", "удаленная работа it проекты",
     "заказы n8n", "заказы нейросети", "бизнес чат предприниматели", "предприниматели беларусь",
     "бизнес клуб минск", "предприниматели москва", "владельцы бизнеса чат", "маркетплейсы селлеры чат",
+    # добавлены 06.12.2026: чаты заказчиков и исполнителей
+    "фриланс чат", "чат фрилансеров заказы", "ищу исполнителя чат", "заказчики и исполнители",
+    "заказы 1с", "заказы битрикс", "заказы tilda", "заказы python", "заказы no-code", "вайбкодинг заказы",
+    "ищу программиста чат", "биржа фриланса чат",
+    # бизнес-чаты: потенциальные клиенты
+    "чат предпринимателей", "бизнес нетворкинг", "предприниматели спб", "предприниматели казань",
+    "предприниматели екатеринбург", "предприниматели новосибирск", "бизнес минск", "бизнес беларусь чат",
+    "селлеры wildberries чат", "селлеры ozon чат", "поставщики маркетплейсов", "рестораторы чат",
+    "владельцы салонов красоты", "владельцы автосервисов", "онлайн-школы чат", "эксперты продюсеры чат",
+    "малый бизнес чат", "стартапы чат", "ecommerce чат", "интернет-магазин владельцы",
 ]
+
+# Бизнес-чат: о чём он, видно по названию
+_BUSINESS_TITLE = re.compile(
+    r"(предпринимат|бизнес|селлер|маркетплейс|wildberries|\bwb\b|ozon|озон|владельц|e-?com|horeca|"
+    r"ресторат|стартап|startup|нетворкинг|b2b|поставщик|собственник|руководител|инфобизнес)", re.IGNORECASE)
+_BUSINESS_OFF = re.compile(r"(smm|смм|таргет|копирайт|дизайн|вакансии|резюме|работа для|подработк)", re.IGNORECASE)
+MIN_BUSINESS_MEMBERS = 1000
+MAX_BUSINESS_SILENCE_DAYS = 3
 
 _MENTION = re.compile(r"(?:https?://)?t\.me/(?!s/|c/|joinchat|\+)([A-Za-z][A-Za-z0-9_]{3,31})|@([A-Za-z][A-Za-z0-9_]{3,31})")
 _COUNTER = re.compile(r'<span class="counter_value">([^<]+)</span>\s*<span class="counter_type">(subscribers|members)</span>')
@@ -53,9 +75,11 @@ class Evaluation:
     posts: int = 0
     lead_share: float = 0.0
     days_silent: float | None = None
+    is_chat: bool = False
 
     @property
-    def good(self) -> bool:
+    def orders(self) -> bool:
+        """Канал или чат, где публикуют заказы."""
         return (
             not off_topic_title(self.title)
             and self.posts >= MIN_POSTS
@@ -63,6 +87,32 @@ class Evaluation:
             and (self.days_silent is None or self.days_silent <= MAX_SILENCE_DAYS)
             and (self.subscribers == 0 or self.subscribers >= MIN_SUBSCRIBERS)
         )
+
+    @property
+    def business(self) -> bool:
+        """Живой большой бизнес-чат: заказов мало, но там сидят потенциальные клиенты."""
+        return (
+            self.is_chat
+            and bool(_BUSINESS_TITLE.search(self.title)) and not _BUSINESS_OFF.search(self.title)
+            and self.posts >= MIN_POSTS
+            and self.days_silent is not None and self.days_silent <= MAX_BUSINESS_SILENCE_DAYS
+            and self.subscribers >= MIN_BUSINESS_MEMBERS
+        )
+
+    @property
+    def good(self) -> bool:
+        return self.orders or self.business
+
+    @property
+    def order_feed(self) -> bool:
+        """Лента заказов: канал (не чат), где заказов больше половины постов."""
+        return not self.is_chat and self.lead_share >= 0.5
+
+    @property
+    def kind_label(self) -> str:
+        if self.orders:
+            return "лента заказов" if self.order_feed else ("чат с заказами" if self.is_chat else "канал с заказами")
+        return "бизнес-чат" if self.business else "не подходит"
 
     def note(self, found_via: str) -> str:
         silent = f", последний пост {self.days_silent:.0f} дн. назад" if self.days_silent is not None else ""
@@ -141,7 +191,17 @@ async def evaluate_telethon(tg, username: str) -> Evaluation:
     messages = await tg.get_messages(entity, limit=40)
     posts = [Post(external_id=str(m.id), text=m.message or "", published_at=m.date) for m in messages]
     subs = getattr(entity, "participants_count", 0) or 0
-    return evaluate_posts(username, posts, getattr(entity, "title", "") or username, subs)
+    if not subs:
+        try:
+            from telethon.tl.functions.channels import GetFullChannelRequest
+
+            full = await tg(GetFullChannelRequest(entity))
+            subs = getattr(full.full_chat, "participants_count", 0) or 0
+        except Exception:  # noqa: BLE001 — число участников не обязательно для оценки
+            subs = 0
+    ev = evaluate_posts(username, posts, getattr(entity, "title", "") or username, subs)
+    ev.is_chat = bool(getattr(entity, "megagroup", False))
+    return ev
 
 
 async def search_telethon(tg, queries: list[str]) -> dict[str, str]:
@@ -164,8 +224,9 @@ async def search_telethon(tg, queries: list[str]) -> dict[str, str]:
     return found
 
 
-async def discover(sessionmaker, client: httpx.AsyncClient, tg=None, max_candidates: int = 60) -> list[Evaluation]:
-    """Один проход поиска. Возвращает добавленных кандидатов."""
+async def discover(sessionmaker, client: httpx.AsyncClient, tg=None, max_candidates: int = 80,
+                   auto_activate: bool = False) -> list[Evaluation]:
+    """Один проход поиска. Возвращает подходящие источники: подключённые (auto_activate) или кандидатов."""
     async with sessionmaker() as session:
         known = {s.address.lower() for s in (await session.execute(
             select(Source).where(Source.kind == "telegram"))).scalars()}
@@ -203,8 +264,10 @@ async def discover(sessionmaker, client: httpx.AsyncClient, tg=None, max_candida
             continue
         # Неподходящие тоже запоминаем (статус «отклонён»), чтобы не проверять их каждый раз
         async with sessionmaker() as session:
-            session.add(Source(kind="telegram", address=name, title=ev.title or name,
-                               status=SOURCE_CANDIDATE if ev.good else SOURCE_REJECTED, note=ev.note(via)))
+            status = (SOURCE_ACTIVE if auto_activate else SOURCE_CANDIDATE) if ev.good else SOURCE_REJECTED
+            session.add(Source(kind="telegram", address=name, title=ev.title or name, status=status,
+                               order_feed=ev.good and ev.order_feed,
+                               note=f"{ev.kind_label}. {ev.note(via)}"))
             await session.commit()
         if ev.good:
             added.append(ev)
