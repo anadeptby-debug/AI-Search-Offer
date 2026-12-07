@@ -158,3 +158,15 @@ async def test_migration_adds_new_columns(tmp_path):
         cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(replies)"))).all()}
     assert {"contact", "send_status", "send_error", "bot_message_id"} <= cols
     await engine.dispose()
+
+
+async def test_vk_lead_contact_only_from_telegram_link(db):
+    async with db() as s:
+        s.add(Source(id=2, kind="vk", address="search:бот"))
+        s.add(Lead(id=3, text="Нужен бот, пишите @vk_person", category="chatbot"))
+        s.add(Lead(id=4, text="Нужен бот, пишите @vk_person или t.me/tg_person", category="chatbot"))
+        s.add(RawPost(id=3, source_id=2, external_id="v3", text="x", text_hash="c", lead_id=3, author="123"))
+        s.add(RawPost(id=4, source_id=2, external_id="v4", text="x", text_hash="d", lead_id=4, author="456"))
+        await s.commit()
+        assert await contact_for_lead(s, await s.get(Lead, 3)) == ""
+        assert await contact_for_lead(s, await s.get(Lead, 4)) == "tg_person"

@@ -78,3 +78,54 @@ async def test_button_generates_and_saves_draft(app, monkeypatch):
     sent = app.bot._call.call_args_list[-1]
     assert sent.args == ("sendMessage",)
     assert sent.kwargs["reply_parameters"]["message_id"] == 777
+
+
+async def test_vk_enabled_with_token_and_business_chats_seeded(tmp_path):
+    from lead_radar.sources_seed import BUSINESS_CHATS, VK_SEARCHES
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path}/vk.db", llm_enabled=False,
+                        vk_token="token")
+    app = await build_app(settings, with_telethon=False)
+    async with app.sessionmaker() as session:
+        session.add_all([
+            Source(kind="vk", address=f"search:{VK_SEARCHES[0]}", status="paused"),  # старая пауза без токена
+            Source(kind="telegram", address="freelead", order_feed=True),
+            Source(kind="kwork", address="41"),
+        ])
+        await session.commit()
+    await seed_sources(app.sessionmaker, settings)
+    async with app.sessionmaker() as session:
+        sources = (await session.scalars(select(Source))).all()
+    vk = [s for s in sources if s.kind == "vk"]
+    assert len(vk) == len(VK_SEARCHES) and all(s.status == "active" for s in vk)
+    assert {a for a, _ in BUSINESS_CHATS} <= {s.address for s in sources if s.status == "active"}
+    assert not next(s for s in sources if s.address == "freelead").order_feed
+    assert next(s for s in sources if s.kind == "kwork").status == "paused"
+    assert "vk" in app.collectors
+    assert {s.kind for s in await active_sources(app, {"telegram", "vk", "kwork"})} == {"telegram", "vk"}
+
+    # Пауза, поставленная вручную, после перезапуска сохраняется
+    async with app.sessionmaker() as session:
+        src = await session.get(Source, vk[0].id)
+        src.status = "paused"
+        await session.commit()
+    await seed_sources(app.sessionmaker, settings)
+    async with app.sessionmaker() as session:
+        assert (await session.get(Source, vk[0].id)).status == "paused"
+    await app.close()
+    await app.sessionmaker.kw["bind"].dispose()
+
+
+async def test_dead_channels_paused_once(app):
+    async with app.sessionmaker() as session:
+        session.add(Source(kind="telegram", address="job_for_bots"))
+        await session.commit()
+    await seed_sources(app.sessionmaker)
+    async with app.sessionmaker() as session:
+        src = await session.scalar(select(Source).where(Source.address == "job_for_bots"))
+        assert src.status == "paused" and "молчит" in src.note
+        src.status = "active"  # владелец включил обратно — больше не трогаем
+        await session.commit()
+    await seed_sources(app.sessionmaker)
+    async with app.sessionmaker() as session:
+        assert (await session.scalar(select(Source).where(Source.address == "job_for_bots"))).status == "active"

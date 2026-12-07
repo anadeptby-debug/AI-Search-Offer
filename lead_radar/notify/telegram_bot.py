@@ -59,6 +59,7 @@ def keyboard(lead: Lead) -> dict:
         {"text": "В работу", "callback_data": f"s:{lead.id}:in_work"},
         {"text": "Мусор", "callback_data": f"s:{lead.id}:junk"},
     ])
+    rows.append([{"text": "🪤 Приманка — заблокировать автора", "callback_data": f"b:{lead.id}:"}])
     return {"inline_keyboard": rows}
 
 
@@ -273,6 +274,17 @@ class TelegramBot:
                 if lead.status == "new":
                     lead.status = "seen"
                 answer = "Спасибо, учтём" if int(value) > 0 else "Понял, такое реже"
+            elif kind == "b":
+                from ..bait import block, mark_lead_bait
+                from ..outreach import contact_for_lead
+
+                contact = await contact_for_lead(session, lead)
+                await mark_lead_bait(session, lead)
+                if contact:
+                    await block(session, contact, "отмечен вручную как приманка")
+                    answer = f"@{contact} заблокирован, его заказы больше не придут"
+                else:
+                    answer = "Автор не найден — заказ помечен как мусор"
             elif kind == "s":
                 lead.status = value
                 if value == "junk":

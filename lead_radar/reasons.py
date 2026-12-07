@@ -13,6 +13,12 @@ LLM_REASONS = {
     "rejected": "не заказ",
 }
 
+BAIT_REASONS = {
+    "blocked": "автор в чёрном списке",
+    "serial": "серийный автор (перекупщик заказов)",
+    "botlink": "реферальная ссылка на бота",
+}
+
 REGIONS = {"UA": "Украина", "KZ": "Казахстан", "other": "другая страна"}
 
 # Группы для фильтра в панели: префикс outcome → подпись
@@ -21,6 +27,7 @@ GROUPS = {
     "words_": "Отсеяно по словам (модель была недоступна)",
     "prefilter_": "Отсеяно до модели",
     "region_": "Не наш регион",
+    "bait_": "Приманки агрегаторов",
 }
 
 NOT_REJECTED = ("lead", "lead_manual", "duplicate", "")
@@ -33,6 +40,8 @@ def reason_label(outcome: str) -> str:
         return "Без модели: " + REASON_LABELS.get(outcome[6:], outcome[6:])
     if outcome.startswith("prefilter_"):
         return "До модели: " + REASON_LABELS.get(outcome[10:], outcome[10:])
+    if outcome.startswith("bait_"):
+        return "Приманка: " + BAIT_REASONS.get(outcome[5:], outcome[5:])
     if outcome.startswith("region_"):
         return "Регион: " + REGIONS.get(outcome[7:], outcome[7:])
     return {"lead": "заказ", "lead_manual": "возвращён вручную", "duplicate": "дубль"}.get(outcome, outcome)

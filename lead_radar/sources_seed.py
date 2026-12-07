@@ -17,26 +17,20 @@ TELEGRAM_CHANNELS: list[tuple[str, str, bool]] = [
     ("freelancetaverna", "Фриланс Таверна", False),
     ("webfrl", "Web Freelance", True),
     ("Remoteit", "Remote IT", False),
-    ("freelead", "Freelead", True),
+    ("freelead", "Freelead: бизнес-чат предпринимателей", False),  # это чат, не лента заказов
     ("slavelancers", "Slavelancers", False),
     ("frilans", "Фриланс | Удалённая работа", False),
     ("job_developer", "Фриланс для разработчиков", True),
-    ("search_techspec", "Ищу Техспец", True),
-    ("search_zakaz", "Ищу Заказы", True),
     ("FreeVacanciesIT", "IT Фриланс | Вакансии", False),
     ("pixeltechspec", "Pixel | Заказы для техспецов", True),
     ("itfreelancers", "IT freelance and remote", False),
-    ("kadrof_work", "Вакансии для фрилансеров", False),
     ("distantsiya", "Дистанция", False),
     ("zapwork", "Удалёнщики", False),
-    ("workathomerus", "WorkAtHome", False),
     ("devjobs42", "Доработки42", True),
     ("frilanser_vacansii", "ФРИЛАНСЕР: удалённая работа", False),
     ("Koteyka_Freelancer", "Фриланс Котики", False),
     # добавлены 01.12.2026: профильные каналы и чаты с заказами
     ("zerocode_jobs", "Запили мне, зерокодер", True),
-    ("FreeFounders", "Поиск исполнителей ClubFounders", True),
-    ("job_for_bots", "Заказы для разработчиков ботов", True),
     ("vakansii_chatgpt", "AI / Вайбкодинг", False),
     ("ad_unions", "Ad-union", True),
     ("aivacancychannel", "ИИ Вакансии и заказы", True),
@@ -47,14 +41,63 @@ TELEGRAM_CHANNELS: list[tuple[str, str, bool]] = [
     ("Itmankz", "IT биржа СНГ", False),  # регион не проверяется: ANY_REGION_SOURCES
     ("biznespartnery", "Поиск заказчиков и исполнителей", False),
     ("agencyboss", "Управление агентством", False),
+    # добавлены 06.12.2026, проверены по t.me: живые группы, где заказчики ищут исполнителей
+    ("profiwork", "Profiwork: заказчики и исполнители", False),
+    ("freelance_birzha", "Фриланс биржа (чат)", False),
+    ("freelance_rabota_chat", "Фриланс работа (чат)", False),
+    ("tgjob", "Чат удалёнщиков Digital и IT", False),
+    ("digitaltalks", "Чат DIGITAL Tender", False),
 ]
+
+# Бизнес-чаты: здесь не заказы, а потенциальные клиенты — владельцы бизнеса спрашивают, как
+# автоматизировать заявки, где найти подрядчика на сайт или бота. Модель отмечает такие посты
+# как «потребность». Все — открытые группы, читаются аккаунтом (раз в TG_ACCOUNT_INTERVAL).
+# Проверены 06.12.2026: в каждой от сотен до тысяч участников онлайн.
+BUSINESS_CHATS: list[tuple[str, str]] = [
+    ("bizneskontakti", "Бизнес Контакты: предприниматели"),
+    ("biznes_chat", "Бизнес чат: предприниматели"),
+    ("biznes_chat8", "Бизнес чат 8"),
+    ("odp2021", "Общество деловых предпринимателей"),
+    ("chat_kovalev", "Бизнес-чат Андрея Ковалева"),
+    ("sprosiprobiznes", "Спроси про бизнес"),
+    ("supbiz", "Разбор бизнес-проектов"),
+    ("bphubspot", "Бизнес, сервисы и ПО для него"),
+    ("rudolf_chat", "Системный бизнес: чат"),
+    ("infobusinessrussia", "Инфобизнес: обмен опытом"),
+    ("startupchat", "Стартапы, бизнес и технологии"),
+    ("onpeak_chat", "OnPeak: нетворкинг"),
+    ("biz_fakt_networking", "Biz-fakt: нетворкинг"),
+    ("marketplace_pro", "Маркетплейсы PRO"),
+    ("wildberries_pro", "Wildberries PRO"),
+    ("ozon_pro", "Ozon PRO"),
+    ("wb_wildberries", "Чат селлеров Wildberries"),
+    ("wildberries_marketplace_chat", "Чат поставщиков Wildberries"),
+    ("wb_ozon_marketplace", "Wildberries и Ozon: чат"),
+    ("photosformp_chat", "Селлеры: вопросы"),
+    ("avito_biznes", "Бизнес на Авито"),
+    ("shopifypro", "Ecom Today: e-commerce"),
+    ("resto_business", "Рестораторы и HoReCa"),
+    ("vseprobeauty", "Бьюти-бизнес"),
+    ("avto_rx", "Владельцы автобизнеса"),
+]
+
+# Мёртвые каналы (проверка 06.12.2026: последний пост от 2,5 месяцев до двух лет назад).
+# Убраны из списка; если они есть в базе и активны — при запуске один раз ставятся на паузу.
+DEAD_CHANNELS: list[str] = [
+    "search_techspec", "search_zakaz", "kadrof_work", "workathomerus", "FreeFounders", "job_for_bots",
+]
+
+# Источникам, уже лежащим в базе, при запуске правится признак «лента заказов»
+ORDER_FEED_FIXES: dict[str, bool] = {"freelead": False}
 
 # В какие каналы и чаты вступить аккаунтом (команда `lead-radar join`, не больше 10 в сутки).
 # Каналы радар читает и без вступления; вступление нужно для групп и чтобы видеть заказы в Telegram самому.
 JOIN_RECOMMENDED: list[str] = [
-    "zerocode_jobs", "search_techspec", "FreeFounders", "job_for_bots", "slavelancers", "digitaltender",
+    "zerocode_jobs", "slavelancers", "digitaltender",
     "vakansii_chatgpt", "ad_unions", "aivacancychannel", "freelancetaverna", "program_job", "FreeVacanciesIT",
     "job_developer", "digital_partners_chat", "IntegratoryCRM", "Itmankz", "biznespartnery", "agencyboss",
+    "profiwork", "freelance_birzha", "freelance_rabota_chat", "tgjob", "bizneskontakti", "biznes_chat",
+    "bphubspot", "marketplace_pro", "sprosiprobiznes", "startupchat",
 ]
 
 # (вид, адрес, название, статус, лента заказов?)
@@ -70,11 +113,27 @@ EXCHANGES: list[tuple[str, str, str, str, bool]] = [
     ("freelancehunt", "all", "Freelancehunt", "paused", True),
 ]
 
-# Поиск по открытым постам ВКонтакте (нужен токен пользователя). Включаются вручную.
+# Поиск по открытым постам ВКонтакте (newsfeed.search, нужен токен пользователя VK_TOKEN).
+# Без токена источники стоят на паузе. Формулировки — как пишет заказчик, а не исполнитель.
 VK_SEARCHES: list[str] = [
     "нужен телеграм бот",
     "ищу разработчика сайта",
     "автоматизировать заявки crm",
     "нужен программист 1с интеграция",
     "чат-бот для бизнеса нужен",
+    "нужен сайт для бизнеса",
+    "ищу программиста",
+    "посоветуйте разработчика",
+    "кто делает сайты",
+    "кто делает ботов",
+    "нужен парсер",
+    "настроить amocrm",
+    "интеграция битрикс24",
+    "нужно мобильное приложение",
+    "ищу подрядчика разработка",
+    "бот для записи клиентов",
+    "нужен интернет-магазин",
+    "доработать сайт",
+    "внедрить нейросеть в бизнес",
+    "автоматизация бизнес-процессов нужна",
 ]

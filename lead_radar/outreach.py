@@ -26,10 +26,11 @@ _LINK = re.compile(r"(?:https?://)?t(?:elegram)?\.me/([A-Za-z][A-Za-z0-9_]{3,31}
 _SKIP = {"joinchat", "addstickers", "share", "proxy", "iv"}
 
 
-def find_contact(text: str, exclude: set[str] | None = None) -> str:
-    """Первый @username или t.me/username из текста, кроме ботов и самого канала-источника."""
+def find_contact(text: str, exclude: set[str] | None = None, links_only: bool = False) -> str:
+    """Первый @username или t.me/username из текста, кроме ботов и самого канала-источника.
+    links_only — только ссылки t.me: в постах ВКонтакте @имя — это страница VK, а не Telegram."""
     exclude = {e.lower().lstrip("@") for e in (exclude or set())}
-    found = [(m.start(), m.group(1)) for m in _MENTION.finditer(text or "")]
+    found = [] if links_only else [(m.start(), m.group(1)) for m in _MENTION.finditer(text or "")]
     found += [(m.start(), m.group(1)) for m in _LINK.finditer(text or "")]
     for _, name in sorted(found):
         low = name.lower()
@@ -44,7 +45,8 @@ async def contact_for_lead(session, lead: Lead) -> str:
     rows = (await session.execute(
         select(RawPost, Source).join(Source).where(RawPost.lead_id == lead.id))).all()
     exclude = {src.address for _, src in rows if src.kind == "telegram"}
-    contact = find_contact(lead.text, exclude)
+    from_telegram = any(src.kind == "telegram" for _, src in rows)
+    contact = find_contact(lead.text, exclude, links_only=bool(rows) and not from_telegram)
     if contact:
         return contact
     for raw, src in rows:

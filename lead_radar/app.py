@@ -11,23 +11,31 @@ from sqlalchemy import select, update
 
 from .collectors.base import Collector, http_client
 from .collectors.telegram_web import TelegramWebCollector
+from .collectors.vk import VKCollector
 from .config import Settings
 from .db import SOURCE_ACTIVE, Source, create_schema, make_engine, make_sessionmaker
 from .notify.telegram_bot import TelegramBot
 from .pipeline.classifier import make_classifier
 from .pipeline.process import Pipeline, Stats
-from .sources_seed import TELEGRAM_CHANNELS
+from .sources_seed import BUSINESS_CHATS, DEAD_CHANNELS, ORDER_FEED_FIXES, TELEGRAM_CHANNELS, VK_SEARCHES
 
 log = logging.getLogger(__name__)
 
-ENABLED_SOURCE_KINDS = frozenset({"telegram"})
+ENABLED_SOURCE_KINDS = frozenset({"telegram", "vk"})
 
 
-async def pause_unsupported_sources(sm) -> None:
-    """При обновлении ставим старые источники вне Telegram на паузу, сохраняя историю."""
+def enabled_kinds(settings: Settings | None = None) -> frozenset[str]:
+    """Telegram — всегда; ВКонтакте — только с токеном пользователя (VK_TOKEN). Биржи выключены."""
+    if settings is not None and settings.vk_token:
+        return ENABLED_SOURCE_KINDS
+    return frozenset({"telegram"})
+
+
+async def pause_unsupported_sources(sm, kinds: frozenset[str] = frozenset({"telegram"})) -> None:
+    """При обновлении ставим источники выключенных видов на паузу, сохраняя историю."""
     async with sm() as session:
         await session.execute(update(Source).where(
-            Source.kind.not_in(ENABLED_SOURCE_KINDS), Source.status == SOURCE_ACTIVE,
+            Source.kind.not_in(kinds), Source.status == SOURCE_ACTIVE,
         ).values(status="paused"))
         await session.commit()
 
@@ -63,6 +71,8 @@ async def build_app(settings: Settings, *, with_telethon: bool = True) -> App:
     collectors: dict[str, Collector] = {
         "telegram": TelegramWebCollector(http),
     }
+    if settings.vk_token:
+        collectors["vk"] = VKCollector(http, settings.vk_token)
     telethon_client = None
     session_busy = False
     if with_telethon and settings.tg_api_id and settings.tg_api_hash:
@@ -91,21 +101,42 @@ async def build_app(settings: Settings, *, with_telethon: bool = True) -> App:
     return app
 
 
-async def seed_sources(sm) -> int:
-    await pause_unsupported_sources(sm)
+async def seed_sources(sm, settings: Settings | None = None) -> int:
+    kinds = enabled_kinds(settings)
+    await pause_unsupported_sources(sm, kinds)
     added = 0
     async with sm() as session:
-        existing = {(s.kind, s.address) for s in (await session.execute(select(Source))).scalars()}
-        for address, title, feed in TELEGRAM_CHANNELS:
-            if ("telegram", address) not in existing:
+        rows = {(s.kind, s.address): s for s in (await session.execute(select(Source))).scalars()}
+        telegram = [*TELEGRAM_CHANNELS, *((a, t, False) for a, t in BUSINESS_CHATS)]
+        for address, title, feed in telegram:
+            if ("telegram", address) not in rows:
                 session.add(Source(kind="telegram", address=address, title=title, order_feed=feed))
                 added += 1
+        for (kind, address), src in rows.items():
+            if kind == "telegram" and address in ORDER_FEED_FIXES:
+                src.order_feed = ORDER_FEED_FIXES[address]
+            if (kind == "telegram" and address in DEAD_CHANNELS and src.status == SOURCE_ACTIVE
+                    and not (src.state or {}).get("dead_checked")):
+                src.status = "paused"
+                src.state = {**(src.state or {}), "dead_checked": True}
+                src.note = (src.note + " " if src.note else "") + "Пауза: канал давно молчит (проверка 06.12.2026)."
+        vk_on = "vk" in kinds
+        for q in VK_SEARCHES:
+            src = rows.get(("vk", f"search:{q}"))
+            if src is None:
+                session.add(Source(kind="vk", address=f"search:{q}", title=f"VK поиск: {q}",
+                                   status=SOURCE_ACTIVE if vk_on else "paused", state={"seeded": vk_on}))
+                added += 1
+            elif vk_on and src.status == "paused" and not (src.state or {}).get("seeded"):
+                # Старые запросы стояли на паузе без токена: с токеном включаем один раз,
+                # дальше пауза, поставленная вручную, сохраняется
+                src.status, src.state = SOURCE_ACTIVE, {**(src.state or {}), "seeded": True}
         await session.commit()
     return added
 
 
 async def poll_source(app: App, source: Source) -> Stats:
-    if source.kind not in ENABLED_SOURCE_KINDS:
+    if source.kind not in enabled_kinds(app.settings):
         return Stats()
     collector = app.collectors.get(source.kind)
     if collector is None:
@@ -137,7 +168,7 @@ async def poll_source(app: App, source: Source) -> Stats:
 async def active_sources(app: App, kinds: set[str]) -> list[Source]:
     async with app.sessionmaker() as session:
         rows = await session.execute(select(Source).where(
-            Source.status == SOURCE_ACTIVE, Source.kind.in_(kinds & ENABLED_SOURCE_KINDS),
+            Source.status == SOURCE_ACTIVE, Source.kind.in_(kinds & enabled_kinds(app.settings)),
         ))
         return list(rows.scalars())
 
@@ -176,11 +207,13 @@ async def _discover_loop(app: App, interval: int = 24 * 3600) -> None:
     while True:
         try:
             tg = app.telethon if app.telethon is not None and await app.telethon.is_user_authorized() else None
-            added = await discover(app.sessionmaker, app.http, tg)
+            auto = app.settings.discovery_auto_activate
+            added = await discover(app.sessionmaker, app.http, tg, auto_activate=auto)
             if added:
-                names = ", ".join(f"@{e.username}" for e in added[:10])
-                await app.bot.send_text(f"Найдены новые источники ({len(added)}): {names}. "
-                                        "Проверьте их в панели, раздел «Источники».")
+                names = "\n".join(f"• @{e.username} — {e.title or e.username} ({e.kind_label})" for e in added[:15])
+                tail = ("Уже подключены и читаются. Лишние — на паузу в панели, раздел «Источники»."
+                        if auto else "Проверьте их в панели, раздел «Источники».")
+                await app.bot.send_text(f"Найдены новые источники ({len(added)}):\n{names}\n\n{tail}")
         except Exception:
             log.exception("Поиск источников упал")
         await asyncio.sleep(interval)
@@ -194,9 +227,14 @@ async def _send_loop(app: App) -> None:
 
 async def run_forever(settings: Settings) -> None:
     app = await build_app(settings)
-    await seed_sources(app.sessionmaker)
+    if app.telethon is not None and await app.telethon.is_user_authorized():
+        from .bait import watch_private_messages
+
+        watch_private_messages(app)  # ответы на отклики: приманки — в чёрный список
+    await seed_sources(app.sessionmaker, settings)
     tasks = [
         _loop(app, "telegram", {"telegram"}, settings.poll_telegram),
+        *([_loop(app, "vk", {"vk"}, settings.poll_vk)] if "vk" in enabled_kinds(settings) else []),
         app.bot.poll_updates_forever(),
         _discover_loop(app),
         _send_loop(app),
